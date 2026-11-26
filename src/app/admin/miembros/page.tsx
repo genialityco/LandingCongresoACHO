@@ -24,6 +24,8 @@ const HEADER_ALIASES: Record<string, Field | "documento"> = {
   cedula: "documento",
   identificacion: "documento",
   "numero de identificacion": "documento",
+  "d.i.": "documento",
+  di: "documento",
   nombres: "nombres",
   nombre: "nombres",
   apellidos: "apellidos",
@@ -113,7 +115,11 @@ export default function MembersPage() {
     setImporting(true);
     try {
       const [header, ...data] = parseCsv(await file.text());
-      const cols = (header ?? []).map((h) => HEADER_ALIASES[headerKey(h.replace(/^﻿/, ""))]);
+      // «SUPRA ESPECIALIDAD (PARA INFORMACION ESTADISTICA…)» y similares cuentan como perfil.
+      const cols = (header ?? []).map((h) => {
+        const k = headerKey(h.replace(/^﻿/, ""));
+        return HEADER_ALIASES[k] ?? (/^(supra )?especialidad/.test(k) ? "perfil" : undefined);
+      });
       if (!cols.includes("documento") || !cols.includes("nombres")) {
         throw new Error("El CSV debe tener al menos las columnas «documento» y «nombres».");
       }
