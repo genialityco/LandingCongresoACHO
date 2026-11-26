@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { collection, deleteDoc, doc, getCountFromServer, getDoc, getDocs, limit, query, serverTimestamp, setDoc, where, writeBatch } from "firebase/firestore";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { collection, deleteDoc, doc, getCountFromServer, limit, onSnapshot, query, runTransaction, serverTimestamp, where, writeBatch } from "firebase/firestore";
 import { toast } from "sonner";
 import { Loader2, RefreshCw, Search, Trash2, Upload } from "lucide-react";
 import { PageHeader } from "@/components/admin/AdminShell";
@@ -10,8 +10,9 @@ import { errorMessage, useConfirm } from "@/components/admin/ui";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { DOCUMENT_RE, MEMBER_QUOTA_DEFAULT, MEMBER_QUOTA_DOC, MEMBERS_COLLECTION, normalizeDocument, normalizePhone, QUOTA_COLLECTION, REGISTRATIONS_COLLECTION, type MemberQuota } from "@/builder/blocks/client/Registration";
+import { DOCUMENT_RE, normalizeDocument, normalizePhone } from "@/builder/blocks/client/Registration";
 import { db } from "@/lib/firebase/client";
+import { MEMBER_QUOTA_DEFAULT, MEMBER_QUOTA_DOC, MEMBERS_COLLECTION, QUOTA_COLLECTION, REGISTRATIONS_COLLECTION, type MemberQuota } from "@/lib/services/registrations";
 
 type Field = "nombres" | "apellidos" | "email" | "telefono" | "pais" | "departamento" | "ciudad" | "perfil" | "universidad";
 type Member = { id: string } & Partial<Record<Field, string>>;
@@ -91,20 +92,16 @@ export default function MembersPage() {
   const { can } = useAuth();
   const confirm = useConfirm();
   const [rows, setRows] = useState<Member[] | null>(null);
+  const [readError, setReadError] = useState("");
   const [search, setSearch] = useState("");
   const [importing, setImporting] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  const load = useCallback(async () => {
-    try {
-      const snap = await getDocs(query(collection(db, MEMBERS_COLLECTION), limit(10000)));
-      setRows(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Member, "id">) })).sort((a, b) => (a.apellidos ?? "").localeCompare(b.apellidos ?? "", "es")));
-    } catch (e) {
-      toast.error(errorMessage(e));
-      setRows([]);
-    }
-  }, []);
-  useEffect(() => void load(), [load]);
+  useEffect(() => onSnapshot(query(collection(db, MEMBERS_COLLECTION), limit(10000)), { includeMetadataChanges: true }, (snap) => {
+    if (snap.metadata.fromCache || snap.metadata.hasPendingWrites) return;
+    setRows(snap.docs.map((d) => ({ ...(d.data() as Omit<Member, "id">), id: d.id }))
+      .sort((a, b) => (a.apellidos ?? "").localeCompare(b.apellidos ?? "", "es")));
+  }, (e) => setReadError(errorMessage(e))), []);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -151,7 +148,6 @@ export default function MembersPage() {
         await batch.commit();
       }
       toast.success(`${members.size} miembros importados.`);
-      await load();
     } catch (e) {
       toast.error(errorMessage(e));
     } finally {
@@ -188,8 +184,10 @@ export default function MembersPage() {
           </div>
           {rows ? <span className="text-sm text-muted-foreground">{filtered.length} de {rows.length}</span> : null}
         </div>
-        {rows === null ? (
-          <Loader2 className="animate-spin text-muted-foreground" />
+        {readError ? (
+          <p className="text-sm text-destructive" role="alert">No se pudieron consultar los miembros. {readError}</p>
+        ) : rows === null ? (
+          <p className="flex items-center gap-2 text-sm text-muted-foreground" role="status"><Loader2 className="size-4 animate-spin" /> Consultando miembros en Firebase…</p>
         ) : rows.length === 0 ? (
           <p className="text-sm text-muted-foreground">Todavía no hay miembros cargados.</p>
         ) : (
@@ -227,7 +225,7 @@ export default function MembersPage() {
                             if (!(await confirm({ title: `¿Eliminar a ${r.nombres} ${r.apellidos ?? ""}?`, description: "Ya no podrá inscribirse con la categoría «Miembro ACHO».", destructive: true, confirmLabel: "Eliminar" }))) return;
                             try {
                               await deleteDoc(doc(db, MEMBERS_COLLECTION, r.id));
-                              setRows((prev) => prev?.filter((x) => x.id !== r.id) ?? null);
+                              toast.success("Miembro eliminado.");
                             } catch (e) {
                               toast.error(errorMessage(e));
                             }
@@ -253,29 +251,26 @@ export default function MembersPage() {
 function QuotaCard() {
   const { can } = useAuth();
   const [quota, setQuota] = useState<MemberQuota | null>(null);
-  const [limitInput, setLimitInput] = useState("");
+  const [limitDraft, setLimitDraft] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const ref = doc(db, QUOTA_COLLECTION, MEMBER_QUOTA_DOC);
 
-  const load = useCallback(async () => {
-    try {
-      const q = ((await getDoc(doc(db, QUOTA_COLLECTION, MEMBER_QUOTA_DOC))).data() as MemberQuota | undefined) ?? { count: 0, limit: MEMBER_QUOTA_DEFAULT };
-      setQuota(q);
-      setLimitInput(String(q.limit));
-    } catch (e) {
-      toast.error(errorMessage(e));
-    }
-  }, []);
-  useEffect(() => void load(), [load]);
+  useEffect(() => onSnapshot(doc(db, QUOTA_COLLECTION, MEMBER_QUOTA_DOC), { includeMetadataChanges: true }, (snap) => {
+    if (snap.metadata.fromCache || snap.metadata.hasPendingWrites) return;
+    setQuota((snap.data() as MemberQuota | undefined) ?? { count: 0, limit: MEMBER_QUOTA_DEFAULT });
+  }, (e) => toast.error(errorMessage(e))), []);
 
-  async function save(patch: Partial<MemberQuota>) {
-    if (!quota) return;
+  async function save(limit?: number) {
     setBusy(true);
     try {
-      const next = { count: quota.count, limit: quota.limit, ...patch };
-      await setDoc(ref, { ...next, ...(quota.ultimo ? { ultimo: quota.ultimo } : {}), updatedAt: serverTimestamp() });
-      setQuota(next);
-      setLimitInput(String(next.limit));
+      const ref = doc(db, QUOTA_COLLECTION, MEMBER_QUOTA_DOC);
+      await runTransaction(db, async (tx) => {
+        const current = (await tx.get(ref)).data() as MemberQuota | undefined;
+        const count = limit === undefined
+          ? (await getCountFromServer(query(collection(db, REGISTRATIONS_COLLECTION), where("categoria", "==", "miembro")))).data().count
+          : current?.count ?? 0;
+        tx.set(ref, { count, limit: limit ?? current?.limit ?? MEMBER_QUOTA_DEFAULT, updatedAt: serverTimestamp() }, { merge: true });
+      });
+      if (limit !== undefined) setLimitDraft(null);
       toast.success("Cupos actualizados.");
     } catch (e) {
       toast.error(errorMessage(e));
@@ -285,6 +280,7 @@ function QuotaCard() {
   }
 
   if (!quota) return null;
+  const limitInput = limitDraft ?? String(quota.limit);
   const full = quota.count >= quota.limit;
   return (
     <div className="flex max-w-3xl flex-wrap items-end gap-4 rounded-xl border p-4">
@@ -301,12 +297,12 @@ function QuotaCard() {
         <>
           <label className="flex flex-col gap-1 text-sm">
             Límite
-            <Input className="w-24" type="number" min={0} value={limitInput} onChange={(e) => setLimitInput(e.target.value)} />
+            <Input className="w-24" type="number" min={0} value={limitInput} disabled={busy} onChange={(e) => setLimitDraft(e.target.value)} />
           </label>
           <Button
             variant="outline"
             disabled={busy || !/^\d+$/.test(limitInput) || Number(limitInput) === quota.limit}
-            onClick={() => save({ limit: Number(limitInput) })}
+            onClick={() => save(Number(limitInput))}
           >
             Guardar límite
           </Button>
@@ -314,14 +310,7 @@ function QuotaCard() {
             variant="ghost"
             disabled={busy}
             title="Cuenta de nuevo las inscripciones con categoría Miembro ACHO"
-            onClick={async () => {
-              try {
-                const snap = await getCountFromServer(query(collection(db, REGISTRATIONS_COLLECTION), where("categoria", "==", "miembro")));
-                await save({ count: snap.data().count });
-              } catch (e) {
-                toast.error(errorMessage(e));
-              }
-            }}
+            onClick={() => save()}
           >
             <RefreshCw /> Recalcular
           </Button>

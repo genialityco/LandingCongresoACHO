@@ -641,7 +641,7 @@ export const puckConfig: Config = {
         memberFoundMessage: text("Mensaje al encontrar al miembro ACHO"),
         memberMismatchMessage: text("Error: documento no coincide con la categoría"),
         membersFullMessage: text("Aviso: cupos de Miembros ACHO agotados"),
-        duplicateMessage: text("Mensaje si ya estaba inscrito (documento, correo o teléfono)"),
+        duplicateMessage: text("Mensaje si Firebase rechaza la inscripción"),
         colors: {
           type: "object",
           label: "Colores (vacío = predeterminado)",

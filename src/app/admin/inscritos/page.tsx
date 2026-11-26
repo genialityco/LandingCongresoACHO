@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { collection, doc, getDocs, limit, orderBy, query, runTransaction } from "firebase/firestore";
+import { useEffect, useMemo, useState } from "react";
+import { collection, onSnapshot, Timestamp } from "firebase/firestore";
 import { toast } from "sonner";
 import { Download, Loader2, Search, Trash2 } from "lucide-react";
 import { PageHeader } from "@/components/admin/AdminShell";
@@ -10,8 +10,9 @@ import { errorMessage, formatDate, useConfirm } from "@/components/admin/ui";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { categoryLabel, MEMBER_QUOTA_DOC, QUOTA_COLLECTION, REGISTRATION_DOCUMENTS_COLLECTION, REGISTRATION_PHONES_COLLECTION, REGISTRATIONS_COLLECTION, type MemberQuota } from "@/builder/blocks/client/Registration";
+import { categoryLabel } from "@/builder/blocks/client/Registration";
 import { db } from "@/lib/firebase/client";
+import { deleteRegistration, REGISTRATIONS_COLLECTION } from "@/lib/services/registrations";
 
 type Registration = {
   id: string;
@@ -38,27 +39,25 @@ type Registration = {
 const fullName = (r: Registration) => [r.nombres, r.apellidos].filter(Boolean).join(" ") || r.nombre || "";
 const profile = (r: Registration) => (r.perfil === "Fellow" && r.universidad ? `Fellow (${r.universidad})` : r.perfil === "Otro" && r.perfilOtro ? `Otro: ${r.perfilOtro}` : r.perfil || r.profesion || "");
 const place = (r: Registration) => [r.ciudad, r.departamento, r.pais].filter(Boolean).join(", ");
+const registrationTime = (r: Registration) => r.createdAt instanceof Timestamp ? r.createdAt.toMillis() : 0;
 
 export default function RegistrationsPage() {
   const { can } = useAuth();
   const confirm = useConfirm();
   const [rows, setRows] = useState<Registration[] | null>(null);
+  const [readError, setReadError] = useState("");
   const [search, setSearch] = useState("");
 
-  const load = useCallback(async () => {
-    try {
-      const snap = await getDocs(query(collection(db, REGISTRATIONS_COLLECTION), orderBy("createdAt", "desc"), limit(5000)));
-      setRows(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Registration, "id">) })));
-    } catch (e) {
-      toast.error(errorMessage(e));
-      setRows([]);
-    }
-  }, []);
-  useEffect(() => void load(), [load]);
+  useEffect(() => onSnapshot(collection(db, REGISTRATIONS_COLLECTION), { includeMetadataChanges: true }, (snap) => {
+    if (snap.metadata.fromCache || snap.metadata.hasPendingWrites) return;
+    // Ordenar en el panel incluye inscripciones antiguas que no tienen createdAt.
+    setRows(snap.docs.map((d) => ({ ...(d.data() as Omit<Registration, "id">), id: d.id }))
+      .sort((a, b) => registrationTime(b) - registrationTime(a)));
+  }, (e) => setReadError(errorMessage(e))), []);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return (rows ?? []).filter((r) => !q || [r.email, r.telefono, r.documento, fullName(r), r.pais, r.ciudad, profile(r), categoryLabel(r.categoria)].some((v) => v?.toLowerCase().includes(q)));
+    return (rows ?? []).filter((r) => !q || [r.email, r.telefono, r.documento, fullName(r), r.pais, r.ciudad, profile(r), categoryLabel(r.categoria)].some((v) => String(v ?? "").toLowerCase().includes(q)));
   }, [rows, search]);
 
   function exportCsv() {
@@ -97,8 +96,10 @@ export default function RegistrationsPage() {
           </div>
           {rows ? <span className="text-sm text-muted-foreground">{filtered.length} de {rows.length}</span> : null}
         </div>
-        {rows === null ? (
-          <Loader2 className="animate-spin text-muted-foreground" />
+        {readError ? (
+          <p className="text-sm text-destructive" role="alert">No se pudieron consultar los inscritos. {readError}</p>
+        ) : rows === null ? (
+          <p className="flex items-center gap-2 text-sm text-muted-foreground" role="status"><Loader2 className="size-4 animate-spin" /> Consultando inscritos en Firebase…</p>
         ) : rows.length === 0 ? (
           <p className="text-sm text-muted-foreground">Todavía no hay inscritos.</p>
         ) : (
@@ -137,16 +138,8 @@ export default function RegistrationsPage() {
                           onClick={async () => {
                             if (!(await confirm({ title: `¿Eliminar a ${fullName(r)}?`, description: "Se borra la inscripción. El documento, el correo y el teléfono podrán volver a inscribirse.", destructive: true, confirmLabel: "Eliminar" }))) return;
                             try {
-                              await runTransaction(db, async (tx) => {
-                                // Una inscripción de miembro libera su cupo.
-                                const quotaRef = doc(db, QUOTA_COLLECTION, MEMBER_QUOTA_DOC);
-                                const quota = r.categoria === "miembro" ? ((await tx.get(quotaRef)).data() as MemberQuota | undefined) : undefined;
-                                tx.delete(doc(db, REGISTRATIONS_COLLECTION, r.id));
-                                tx.delete(doc(db, REGISTRATION_PHONES_COLLECTION, r.telefono));
-                                if (r.documento) tx.delete(doc(db, REGISTRATION_DOCUMENTS_COLLECTION, r.documento));
-                                if (quota && quota.count > 0) tx.update(quotaRef, { count: quota.count - 1 });
-                              });
-                                                            setRows((prev) => prev?.filter((x) => x.id !== r.id) ?? null);
+                              await deleteRegistration(db, r.id);
+                              toast.success("Inscripción eliminada.");
                             } catch (e) {
                               toast.error(errorMessage(e));
                             }

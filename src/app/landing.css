@@ -178,7 +178,6 @@
 .lp-registration-status button { align-self: flex-start; font: inherit; font-size: .88em; font-weight: 600; background: none; border: 0; padding: 0; color: inherit; text-decoration: underline; cursor: pointer; }
 /* Tras inscribirse, el título «¡Inscríbete ahora!» y su texto ya no aplican. */
 .lp-registration-body:has(.lp-registration-status) :is(.lp-registration-title, .lp-registration-text) { display: none; }
-.lp-registration-status.is-already { background: color-mix(in srgb, #f59e0b 16%, transparent); border-left-color: #f59e0b; }
 @media (max-width: 767px) {
   .lp-registration { grid-template-columns: 1fr; }
   .lp-registration-media img, .lp-registration-media .lp-img-empty { height: auto; }

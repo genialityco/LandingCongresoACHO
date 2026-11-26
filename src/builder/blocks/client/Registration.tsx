@@ -2,21 +2,11 @@
 
 import { useEffect, useRef, useState, type FormEvent, type InputHTMLAttributes } from "react";
 import { COLOMBIA_CITIES, COUNTRIES } from "@/lib/data/places";
+import {
+  createRegistration, MemberMissingError, MEMBER_QUOTA_DOC, MEMBERS_COLLECTION, QUOTA_COLLECTION,
+  QuotaFullError, type MemberQuota, type RegistrationValues as Values,
+} from "@/lib/services/registrations";
 
-export const REGISTRATIONS_COLLECTION = "inscritos";
-export const REGISTRATION_PHONES_COLLECTION = "inscritosTelefonos";
-export const REGISTRATION_DOCUMENTS_COLLECTION = "inscritosDocumentos";
-/** Base de miembros ACHO: `miembrosACHO/{documento}`. El público solo puede leer un documento por su id. */
-export const MEMBERS_COLLECTION = "miembrosACHO";
-/**
- * Cupos de la categoría «Miembro ACHO»: `cupos/miembros` = { count, limit, ultimo }.
- * Cada inscripción de miembro suma 1 en la misma transacción; las reglas impiden pasar de `limit`.
- */
-export const QUOTA_COLLECTION = "cupos";
-export const MEMBER_QUOTA_DOC = "miembros";
-/** Cupos por defecto si el administrador aún no los ha configurado (debe coincidir con firestore.rules). */
-export const MEMBER_QUOTA_DEFAULT = 50;
-export type MemberQuota = { count: number; limit: number; ultimo?: string };
 const EMAIL_RE = /^[^\s@/]+@[^\s@/]+\.[^\s@/]{2,}$/;
 
 /** Categorías de registro. El valor se guarda en Firestore y las reglas lo validan. */
@@ -60,31 +50,21 @@ export const REGISTRATION_DEFAULTS: RegistrationTexts = {
   selectPlaceholder: "Selecciona…",
   submitLabel: "INSCRIBIRME",
   successMessage: "Tu inscripción al congreso quedó registrada correctamente.",
-  duplicateMessage: "Ya existe una inscripción con este documento, correo o teléfono, así que no es necesario registrarte de nuevo.",
+  duplicateMessage: "No pudimos confirmar la inscripción. Revisa tus datos. Si ya te inscribiste, puedes confirmar el registro con la organización.",
   memberMismatchMessage: "El número de identificación no coincide con la categoría de registro seleccionada.",
   memberFoundMessage: "Encontramos tus datos de miembro ACHO. Revísalos antes de continuar.",
   membersFullMessage: "Se agotaron los cupos para Miembros ACHO. Puedes inscribirte en otra categoría.",
 };
 
-class QuotaFullError extends Error {}
-
 /** Textos predeterminados de versiones anteriores, guardados en bloques ya publicados: se reemplazan por los actuales. */
-const LEGACY_TEXTS = new Set(["¡Te has registrado en el evento!", "Ya te has registrado con anterioridad.", "Ya existe un registro con este documento, correo o teléfono.", "Tu inscripción al congreso quedó registrada correctamente. No necesitas hacer nada más."]);
+const LEGACY_TEXTS = new Set([
+  "Ya existe una inscripción con este documento, correo o teléfono, así que no es necesario registrarte de nuevo.",
+  "¡Te has registrado en el evento!",
+  "Ya te has registrado con anterioridad.",
+  "Ya existe un registro con este documento, correo o teléfono.",
+  "Tu inscripción al congreso quedó registrada correctamente. No necesitas hacer nada más.",
+]);
 
-type Values = {
-  categoria: string;
-  documento: string;
-  nombres: string;
-  apellidos: string;
-  email: string;
-  telefono: string;
-  pais: string;
-  departamento: string;
-  ciudad: string;
-  perfil: string;
-  universidad: string;
-  perfilOtro: string;
-};
 const EMPTY: Values = { categoria: "", documento: "", nombres: "", apellidos: "", email: "", telefono: "", pais: "", departamento: "", ciudad: "", perfil: "", universidad: "", perfilOtro: "" };
 
 /** Texto acotado y con espacios simples. */
@@ -111,7 +91,7 @@ export function RegistrationForm({ texts: given, editing }: { texts: Partial<Reg
   // Los bloques guardados antes de añadir un texto no lo traen: se completa con los predeterminados.
   const texts = { ...REGISTRATION_DEFAULTS, ...Object.fromEntries(Object.entries(given).filter(([k, v]) => k in REGISTRATION_DEFAULTS && v !== undefined && v !== "" && !LEGACY_TEXTS.has(v as string))) } as RegistrationTexts;
   const [v, setV] = useState<Values>(EMPTY);
-  const [state, setState] = useState<"idle" | "sending" | "done" | "already" | "error">("idle");
+  const [state, setState] = useState<"idle" | "sending" | "done" | "rejected" | "error">("idle");
   const [invalid, setInvalid] = useState("");
   const [member, setMember] = useState<MemberState>("idle");
   /** Documento de la última consulta: descarta respuestas que llegan tarde. */
@@ -122,18 +102,23 @@ export function RegistrationForm({ texts: given, editing }: { texts: Partial<Reg
   useEffect(() => {
     if (editing) return;
     let alive = true;
+    let unsubscribe: (() => void) | undefined;
     (async () => {
       try {
-        const [{ db }, { doc, getDoc }] = await Promise.all([import("@/lib/firebase/client"), import("firebase/firestore")]);
-        const snap = await getDoc(doc(db, QUOTA_COLLECTION, MEMBER_QUOTA_DOC));
-        const q = snap.data() as MemberQuota | undefined;
-        if (alive && q && q.count >= q.limit) setMembersFull(true);
+        const [{ db }, { doc, onSnapshot }] = await Promise.all([import("@/lib/firebase/client"), import("firebase/firestore")]);
+        if (!alive) return;
+        unsubscribe = onSnapshot(doc(db, QUOTA_COLLECTION, MEMBER_QUOTA_DOC), { includeMetadataChanges: true }, (snap) => {
+          if (snap.metadata.hasPendingWrites) return;
+          const quota = snap.data() as MemberQuota | undefined;
+          setMembersFull(!snap.metadata.fromCache && !!quota && quota.count >= quota.limit);
+        }, () => setMembersFull(false));
       } catch {
         // Si no se puede leer, la transacción de inscripción vuelve a comprobarlo.
       }
     })();
     return () => {
       alive = false;
+      unsubscribe?.();
     };
   }, [editing]);
 
@@ -150,8 +135,8 @@ export function RegistrationForm({ texts: given, editing }: { texts: Partial<Reg
     lookup.current = documento;
     setMember("checking");
     try {
-      const [{ db }, { doc, getDoc }] = await Promise.all([import("@/lib/firebase/client"), import("firebase/firestore")]);
-      const snap = await getDoc(doc(db, MEMBERS_COLLECTION, documento));
+      const [{ db }, { doc, getDocFromServer }] = await Promise.all([import("@/lib/firebase/client"), import("firebase/firestore")]);
+      const snap = await getDocFromServer(doc(db, MEMBERS_COLLECTION, documento));
       if (lookup.current !== documento) return "idle";
       if (!snap.exists()) {
         setMember("missing");
@@ -183,8 +168,7 @@ export function RegistrationForm({ texts: given, editing }: { texts: Partial<Reg
 
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (editing) return;
-    if (new FormData(e.currentTarget).get("_website")) return setState("done");
+    if (editing || new FormData(e.currentTarget).get("_website")) return;
     const categoria = v.categoria as RegistrationCategory;
     const documento = normalizeDocument(v.documento);
     const nombres = clean(v.nombres);
@@ -220,36 +204,14 @@ export function RegistrationForm({ texts: given, editing }: { texts: Partial<Reg
       if (result !== "found") return setState("error");
     }
     try {
-      const [{ db }, { doc, runTransaction, serverTimestamp }] = await Promise.all([import("@/lib/firebase/client"), import("firebase/firestore")]);
-      await runTransaction(db, async (tx) => {
-        if (categoria === "miembro") {
-          // Toma un cupo: la transacción se reintenta si otra inscripción lo tomó al mismo tiempo.
-          const ref = doc(db, QUOTA_COLLECTION, MEMBER_QUOTA_DOC);
-          const q = (await tx.get(ref)).data() as MemberQuota | undefined;
-          const count = q?.count ?? 0;
-          const limit = q?.limit ?? MEMBER_QUOTA_DEFAULT;
-          if (count >= limit) throw new QuotaFullError();
-          tx.set(ref, { count: count + 1, limit, ultimo: email });
-        }
-        tx.set(doc(db, REGISTRATIONS_COLLECTION, email), {
-        categoria,
-        documento,
-        nombres,
-        apellidos,
-        email,
-        telefono,
-        pais,
-        departamento,
-        ciudad,
-        perfil,
-        universidad,
-        perfilOtro,
+      const { db } = await import("@/lib/firebase/client");
+      await createRegistration(db, {
+        categoria, documento, nombres, apellidos, email, telefono, pais,
+        departamento, ciudad, perfil, universidad, perfilOtro,
         source: window.location.pathname.slice(0, 120) || "/",
-        createdAt: serverTimestamp(),
-        });
-        tx.set(doc(db, REGISTRATION_PHONES_COLLECTION, telefono), { email, createdAt: serverTimestamp() });
-        tx.set(doc(db, REGISTRATION_DOCUMENTS_COLLECTION, documento), { email, createdAt: serverTimestamp() });
       });
+      lookup.current = "";
+      setV({ ...v, categoria, documento, nombres, email });
       setState("done");
     } catch (err) {
       if (err instanceof QuotaFullError) {
@@ -258,34 +220,33 @@ export function RegistrationForm({ texts: given, editing }: { texts: Partial<Reg
         setMember("idle");
         return setState("idle");
       }
-      // La regla rechaza sobrescribir: el documento, el correo o el teléfono ya estaban inscritos.
-      setState((err as { code?: string }).code === "permission-denied" ? "already" : "error");
+      if (err instanceof MemberMissingError) {
+        setMember("missing");
+        return setState("idle");
+      }
+      // Firestore usa el mismo código para duplicados y otros rechazos de reglas.
+      setState((err as { code?: string }).code === "permission-denied" ? "rejected" : "error");
     }
   }
 
-  if (state === "done" || state === "already") {
-    const done = state === "done";
-    const summary = done
-      ? [
-          ["Categoría", categoryLabel(v.categoria)],
-          ["Documento", normalizeDocument(v.documento)],
-          ["Correo", v.email.trim().toLowerCase()],
-        ].filter(([, value]) => value)
-      : [];
+  if (state === "done") {
+    const summary = [
+      ["Categoría", categoryLabel(v.categoria)],
+      ["Documento", normalizeDocument(v.documento)],
+      ["Correo", v.email.trim().toLowerCase()],
+    ];
     return (
-      <div className={`lp-registration-status${done ? "" : " is-already"}`} role="status">
-        <p className="lp-registration-status-title">{done ? `¡Inscripción completada${clean(v.nombres) ? `, ${clean(v.nombres).split(" ")[0]}` : ""}!` : "Ya estás inscrito"}</p>
-        <p>{done ? texts.successMessage : texts.duplicateMessage}</p>
-        {summary.length ? (
-          <dl>
-            {summary.map(([k, value]) => (
-              <div key={k}>
-                <dt>{k}</dt>
-                <dd>{value}</dd>
-              </div>
-            ))}
-          </dl>
-        ) : null}
+      <div className="lp-registration-status" role="status">
+        <p className="lp-registration-status-title">¡Inscripción completada, {clean(v.nombres).split(" ")[0]}!</p>
+        <p>{texts.successMessage}</p>
+        <dl>
+          {summary.map(([label, value]) => (
+            <div key={label}>
+              <dt>{label}</dt>
+              <dd>{value}</dd>
+            </div>
+          ))}
+        </dl>
         <button
           type="button"
           onClick={() => {
@@ -420,9 +381,9 @@ export function RegistrationForm({ texts: given, editing }: { texts: Partial<Reg
           {invalid}
         </p>
       ) : null}
-      {state === "error" ? (
+      {state === "error" || state === "rejected" ? (
         <p className="lp-registration-error is-wide" role="alert">
-          No se pudo completar la inscripción. Inténtalo de nuevo.
+          {state === "rejected" ? texts.duplicateMessage : "No se pudo completar la inscripción. Inténtalo de nuevo."}
         </p>
       ) : null}
       <button type="submit" className="is-wide" disabled={state === "sending" || member === "checking"}>
