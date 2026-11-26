@@ -243,8 +243,16 @@ service cloud.firestore {
         && d.source is string && d.source.size() <= 120
         && d.createdAt == request.time;
     }
+    // Cupo de Miembro ACHO: la inscripción de un miembro debe sumar 1 al contador en el
+    // mismo lote, y el contador debe apuntar a esta inscripción.
+    function takesMemberQuota(email) {
+      let c = /databases/$(database)/documents/cupos/miembros;
+      return request.resource.data.categoria != 'miembro'
+        || (getAfter(c).data.ultimo == email
+            && (!exists(c) || getAfter(c).data.count == get(c).data.count + 1));
+    }
     match /inscritos/{email} {
-      allow create: if validRegistration(email)
+      allow create: if validRegistration(email) && takesMemberQuota(email)
         && getAfter(/databases/$(database)/documents/inscritosTelefonos/$(request.resource.data.telefono)).data.email == email
         && getAfter(/databases/$(database)/documents/inscritosDocumentos/$(request.resource.data.documento)).data.email == email;
       allow read: if isStaff();
@@ -270,6 +278,33 @@ service cloud.firestore {
       allow read: if isStaff();
       allow delete: if isAdmin();
       allow update: if false;
+    }
+
+    // ---------- Cupos de Miembro ACHO ----------
+    // cupos/miembros = { count, limit, ultimo }. El público lo lee (para deshabilitar la opción) y
+    // solo puede sumarle 1, sin pasar del límite, junto con una inscripción de miembro nueva
+    // (`ultimo` = su correo). Si no existe, se crea con el límite por defecto (50).
+    // El administrador lo ajusta libremente (límite, recálculo al borrar inscritos).
+    function cuposShape() {
+      return request.resource.data.keys().hasOnly(['count', 'limit', 'ultimo', 'updatedAt'])
+        && request.resource.data.count is int && request.resource.data.count >= 0
+        && request.resource.data.limit is int && request.resource.data.limit >= 0;
+    }
+    function takesQuotaFor(prevCount, prevLimit) {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['count', 'limit', 'ultimo'])
+        && d.count == prevCount + 1 && d.limit == prevLimit && d.count <= d.limit
+        && d.ultimo is string
+        && !exists(/databases/$(database)/documents/inscritos/$(d.ultimo))
+        && getAfter(/databases/$(database)/documents/inscritos/$(d.ultimo)).data.categoria == 'miembro';
+    }
+    match /cupos/{id} {
+      allow get: if true;
+      allow list: if isStaff();
+      allow create: if id == 'miembros' && cuposShape() && (isAdmin() || takesQuotaFor(0, 50));
+      allow update: if id == 'miembros' && cuposShape()
+        && (isAdmin() || takesQuotaFor(resource.data.count, resource.data.limit));
+      allow delete: if isAdmin();
     }
 
     // ---------- Base de miembros ACHO ----------

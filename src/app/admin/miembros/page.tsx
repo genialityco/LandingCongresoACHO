@@ -1,16 +1,16 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { collection, deleteDoc, doc, getDocs, limit, query, serverTimestamp, writeBatch } from "firebase/firestore";
+import { collection, deleteDoc, doc, getCountFromServer, getDoc, getDocs, limit, query, serverTimestamp, setDoc, where, writeBatch } from "firebase/firestore";
 import { toast } from "sonner";
-import { Loader2, Search, Trash2, Upload } from "lucide-react";
+import { Loader2, RefreshCw, Search, Trash2, Upload } from "lucide-react";
 import { PageHeader } from "@/components/admin/AdminShell";
 import { useAuth } from "@/components/admin/auth";
 import { errorMessage, useConfirm } from "@/components/admin/ui";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { DOCUMENT_RE, MEMBERS_COLLECTION, normalizeDocument, normalizePhone } from "@/builder/blocks/client/Registration";
+import { DOCUMENT_RE, MEMBER_QUOTA_DEFAULT, MEMBER_QUOTA_DOC, MEMBERS_COLLECTION, normalizeDocument, normalizePhone, QUOTA_COLLECTION, REGISTRATIONS_COLLECTION, type MemberQuota } from "@/builder/blocks/client/Registration";
 import { db } from "@/lib/firebase/client";
 
 type Field = "nombres" | "apellidos" | "email" | "telefono" | "pais" | "departamento" | "ciudad" | "perfil" | "universidad";
@@ -177,6 +177,7 @@ export default function MembersPage() {
         }
       />
       <div className="space-y-4 p-8">
+        <QuotaCard />
         <p className="max-w-3xl text-sm text-muted-foreground">
           Cualquier persona que conozca un número de documento puede ver los datos de ese miembro en el formulario (así funciona el autocompletado). Importa solo los campos que deban aparecer prellenados.
         </p>
@@ -245,5 +246,87 @@ export default function MembersPage() {
         )}
       </div>
     </>
+  );
+}
+
+/** Cupos de la categoría «Miembro ACHO»: usados, límite y recálculo desde los inscritos. */
+function QuotaCard() {
+  const { can } = useAuth();
+  const [quota, setQuota] = useState<MemberQuota | null>(null);
+  const [limitInput, setLimitInput] = useState("");
+  const [busy, setBusy] = useState(false);
+  const ref = doc(db, QUOTA_COLLECTION, MEMBER_QUOTA_DOC);
+
+  const load = useCallback(async () => {
+    try {
+      const q = ((await getDoc(doc(db, QUOTA_COLLECTION, MEMBER_QUOTA_DOC))).data() as MemberQuota | undefined) ?? { count: 0, limit: MEMBER_QUOTA_DEFAULT };
+      setQuota(q);
+      setLimitInput(String(q.limit));
+    } catch (e) {
+      toast.error(errorMessage(e));
+    }
+  }, []);
+  useEffect(() => void load(), [load]);
+
+  async function save(patch: Partial<MemberQuota>) {
+    if (!quota) return;
+    setBusy(true);
+    try {
+      const next = { count: quota.count, limit: quota.limit, ...patch };
+      await setDoc(ref, { ...next, ...(quota.ultimo ? { ultimo: quota.ultimo } : {}), updatedAt: serverTimestamp() });
+      setQuota(next);
+      setLimitInput(String(next.limit));
+      toast.success("Cupos actualizados.");
+    } catch (e) {
+      toast.error(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!quota) return null;
+  const full = quota.count >= quota.limit;
+  return (
+    <div className="flex max-w-3xl flex-wrap items-end gap-4 rounded-xl border p-4">
+      <div className="mr-auto">
+        <p className="text-sm font-medium">Cupos de inscripción como Miembro ACHO</p>
+        <p className="text-2xl font-semibold">
+          {quota.count} <span className="text-base font-normal text-muted-foreground">de {quota.limit} usados</span>
+        </p>
+        <p className={full ? "text-sm font-medium text-destructive" : "text-sm text-muted-foreground"}>
+          {full ? "Cupos agotados: la opción «Miembro ACHO» está bloqueada en el formulario." : `Quedan ${quota.limit - quota.count} cupos.`}
+        </p>
+      </div>
+      {can.admin ? (
+        <>
+          <label className="flex flex-col gap-1 text-sm">
+            Límite
+            <Input className="w-24" type="number" min={0} value={limitInput} onChange={(e) => setLimitInput(e.target.value)} />
+          </label>
+          <Button
+            variant="outline"
+            disabled={busy || !/^\d+$/.test(limitInput) || Number(limitInput) === quota.limit}
+            onClick={() => save({ limit: Number(limitInput) })}
+          >
+            Guardar límite
+          </Button>
+          <Button
+            variant="ghost"
+            disabled={busy}
+            title="Cuenta de nuevo las inscripciones con categoría Miembro ACHO"
+            onClick={async () => {
+              try {
+                const snap = await getCountFromServer(query(collection(db, REGISTRATIONS_COLLECTION), where("categoria", "==", "miembro")));
+                await save({ count: snap.data().count });
+              } catch (e) {
+                toast.error(errorMessage(e));
+              }
+            }}
+          >
+            <RefreshCw /> Recalcular
+          </Button>
+        </>
+      ) : null}
+    </div>
   );
 }

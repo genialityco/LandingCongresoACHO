@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type FormEvent, type InputHTMLAttributes } from "react";
+import { useEffect, useRef, useState, type FormEvent, type InputHTMLAttributes } from "react";
 import { COLOMBIA_CITIES, COUNTRIES } from "@/lib/data/places";
 
 export const REGISTRATIONS_COLLECTION = "inscritos";
@@ -8,6 +8,15 @@ export const REGISTRATION_PHONES_COLLECTION = "inscritosTelefonos";
 export const REGISTRATION_DOCUMENTS_COLLECTION = "inscritosDocumentos";
 /** Base de miembros ACHO: `miembrosACHO/{documento}`. El público solo puede leer un documento por su id. */
 export const MEMBERS_COLLECTION = "miembrosACHO";
+/**
+ * Cupos de la categoría «Miembro ACHO»: `cupos/miembros` = { count, limit, ultimo }.
+ * Cada inscripción de miembro suma 1 en la misma transacción; las reglas impiden pasar de `limit`.
+ */
+export const QUOTA_COLLECTION = "cupos";
+export const MEMBER_QUOTA_DOC = "miembros";
+/** Cupos por defecto si el administrador aún no los ha configurado (debe coincidir con firestore.rules). */
+export const MEMBER_QUOTA_DEFAULT = 50;
+export type MemberQuota = { count: number; limit: number; ultimo?: string };
 const EMAIL_RE = /^[^\s@/]+@[^\s@/]+\.[^\s@/]{2,}$/;
 
 /** Categorías de registro. El valor se guarda en Firestore y las reglas lo validan. */
@@ -44,6 +53,7 @@ export type RegistrationTexts = {
   duplicateMessage: string;
   memberMismatchMessage: string;
   memberFoundMessage: string;
+  membersFullMessage: string;
 };
 
 export const REGISTRATION_DEFAULTS: RegistrationTexts = {
@@ -53,7 +63,10 @@ export const REGISTRATION_DEFAULTS: RegistrationTexts = {
   duplicateMessage: "Ya existe una inscripción con este documento, correo o teléfono, así que no es necesario registrarte de nuevo.",
   memberMismatchMessage: "El número de identificación no coincide con la categoría de registro seleccionada.",
   memberFoundMessage: "Encontramos tus datos de miembro ACHO. Revísalos antes de continuar.",
+  membersFullMessage: "Se agotaron los cupos para Miembros ACHO. Puedes inscribirte en otra categoría.",
 };
+
+class QuotaFullError extends Error {}
 
 /** Textos predeterminados de versiones anteriores, guardados en bloques ya publicados: se reemplazan por los actuales. */
 const LEGACY_TEXTS = new Set(["¡Te has registrado en el evento!", "Ya te has registrado con anterioridad.", "Ya existe un registro con este documento, correo o teléfono.", "Tu inscripción al congreso quedó registrada correctamente. No necesitas hacer nada más."]);
@@ -88,10 +101,11 @@ type MemberState = "idle" | "checking" | "found" | "missing" | "error";
 
 /**
  * Inscripción al V Congreso y IV Cumbre Iberoamericana de Hematología 2027.
- * Escribe en un lote atómico `inscritos/{correo}`, `inscritosTelefonos/{teléfono}` e
+ * Escribe en una transacción `inscritos/{correo}`, `inscritosTelefonos/{teléfono}` e
  * `inscritosDocumentos/{documento}`: las reglas solo permiten crear (nunca sobrescribir),
  * así que si el documento, el correo o el teléfono ya existen el lote completo se rechaza.
- * Si la categoría es «Miembro ACHO», el documento debe existir en `miembrosACHO`.
+ * Si la categoría es «Miembro ACHO», el documento debe existir en `miembrosACHO` y debe quedar cupo
+ * en `cupos/miembros`.
  */
 export function RegistrationForm({ texts: given, editing }: { texts: Partial<RegistrationTexts>; editing?: boolean }) {
   // Los bloques guardados antes de añadir un texto no lo traen: se completa con los predeterminados.
@@ -102,6 +116,26 @@ export function RegistrationForm({ texts: given, editing }: { texts: Partial<Reg
   const [member, setMember] = useState<MemberState>("idle");
   /** Documento de la última consulta: descarta respuestas que llegan tarde. */
   const lookup = useRef("");
+  /** Cupos de Miembro ACHO agotados: la opción se deshabilita. */
+  const [membersFull, setMembersFull] = useState(false);
+
+  useEffect(() => {
+    if (editing) return;
+    let alive = true;
+    (async () => {
+      try {
+        const [{ db }, { doc, getDoc }] = await Promise.all([import("@/lib/firebase/client"), import("firebase/firestore")]);
+        const snap = await getDoc(doc(db, QUOTA_COLLECTION, MEMBER_QUOTA_DOC));
+        const q = snap.data() as MemberQuota | undefined;
+        if (alive && q && q.count >= q.limit) setMembersFull(true);
+      } catch {
+        // Si no se puede leer, la transacción de inscripción vuelve a comprobarlo.
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [editing]);
 
   const set = (patch: Partial<Values>) => setV((prev) => ({ ...prev, ...patch }));
 
@@ -166,6 +200,7 @@ export function RegistrationForm({ texts: given, editing }: { texts: Partial<Reg
     const perfilOtro = perfil === "Otro" ? clean(v.perfilOtro) : "";
 
     if (!REGISTRATION_CATEGORIES.some((c) => c.value === categoria)) return setInvalid("Selecciona la categoría de registro.");
+    if (categoria === "miembro" && membersFull) return setInvalid(texts.membersFullMessage);
     if (!DOCUMENT_RE.test(documento)) return setInvalid("Escribe un documento de identidad válido (solo letras y números).");
     if (nombres.length < 2) return setInvalid("Escribe tus nombres.");
     if (apellidos.length < 2) return setInvalid("Escribe tus apellidos.");
@@ -185,9 +220,18 @@ export function RegistrationForm({ texts: given, editing }: { texts: Partial<Reg
       if (result !== "found") return setState("error");
     }
     try {
-      const [{ db }, { doc, serverTimestamp, writeBatch }] = await Promise.all([import("@/lib/firebase/client"), import("firebase/firestore")]);
-      const batch = writeBatch(db);
-      batch.set(doc(db, REGISTRATIONS_COLLECTION, email), {
+      const [{ db }, { doc, runTransaction, serverTimestamp }] = await Promise.all([import("@/lib/firebase/client"), import("firebase/firestore")]);
+      await runTransaction(db, async (tx) => {
+        if (categoria === "miembro") {
+          // Toma un cupo: la transacción se reintenta si otra inscripción lo tomó al mismo tiempo.
+          const ref = doc(db, QUOTA_COLLECTION, MEMBER_QUOTA_DOC);
+          const q = (await tx.get(ref)).data() as MemberQuota | undefined;
+          const count = q?.count ?? 0;
+          const limit = q?.limit ?? MEMBER_QUOTA_DEFAULT;
+          if (count >= limit) throw new QuotaFullError();
+          tx.set(ref, { count: count + 1, limit, ultimo: email });
+        }
+        tx.set(doc(db, REGISTRATIONS_COLLECTION, email), {
         categoria,
         documento,
         nombres,
@@ -202,12 +246,18 @@ export function RegistrationForm({ texts: given, editing }: { texts: Partial<Reg
         perfilOtro,
         source: window.location.pathname.slice(0, 120) || "/",
         createdAt: serverTimestamp(),
+        });
+        tx.set(doc(db, REGISTRATION_PHONES_COLLECTION, telefono), { email, createdAt: serverTimestamp() });
+        tx.set(doc(db, REGISTRATION_DOCUMENTS_COLLECTION, documento), { email, createdAt: serverTimestamp() });
       });
-      batch.set(doc(db, REGISTRATION_PHONES_COLLECTION, telefono), { email, createdAt: serverTimestamp() });
-      batch.set(doc(db, REGISTRATION_DOCUMENTS_COLLECTION, documento), { email, createdAt: serverTimestamp() });
-      await batch.commit();
       setState("done");
     } catch (err) {
+      if (err instanceof QuotaFullError) {
+        setMembersFull(true);
+        set({ categoria: "" });
+        setMember("idle");
+        return setState("idle");
+      }
       // La regla rechaza sobrescribir: el documento, el correo o el teléfono ya estaban inscritos.
       setState((err as { code?: string }).code === "permission-denied" ? "already" : "error");
     }
@@ -251,7 +301,7 @@ export function RegistrationForm({ texts: given, editing }: { texts: Partial<Reg
     );
   }
 
-  const select = (name: keyof Values, label: string, options: readonly (string | { value: string; label: string })[], wide = false, onChange?: (value: string) => void) => (
+  const select = (name: keyof Values, label: string, options: readonly (string | { value: string; label: string; disabled?: boolean })[], wide = false, onChange?: (value: string) => void) => (
     <label className={wide ? "is-wide" : undefined}>
       <span>{label}</span>
       <select name={name} required value={v[name]} onChange={(e) => (onChange ? onChange(e.target.value) : set({ [name]: e.target.value }))}>
@@ -262,7 +312,7 @@ export function RegistrationForm({ texts: given, editing }: { texts: Partial<Reg
           typeof o === "string" ? (
             <option key={o}>{o}</option>
           ) : (
-            <option key={o.value} value={o.value}>
+            <option key={o.value} value={o.value} disabled={o.disabled}>
               {o.label}
             </option>
           ),
@@ -282,10 +332,21 @@ export function RegistrationForm({ texts: given, editing }: { texts: Partial<Reg
 
   return (
     <form className="lp-registration-form" onSubmit={onSubmit} noValidate>
-      {select("categoria", "Categoría de registro", REGISTRATION_CATEGORIES, true, (categoria) => {
-        set({ categoria });
-        void checkMember(categoria, v.documento);
-      })}
+      {select(
+        "categoria",
+        "Categoría de registro",
+        REGISTRATION_CATEGORIES.map((c) => (c.value === "miembro" && membersFull ? { ...c, label: `${c.label} — cupos agotados`, disabled: true } : c)),
+        true,
+        (categoria) => {
+          set({ categoria });
+          void checkMember(categoria, v.documento);
+        },
+      )}
+      {membersFull ? (
+        <p className="lp-registration-note is-wide" role="status">
+          {texts.membersFullMessage}
+        </p>
+      ) : null}
       {input(
         "documento",
         "Documento de identidad",

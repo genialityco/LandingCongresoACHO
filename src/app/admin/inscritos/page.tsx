@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { collection, doc, getDocs, limit, orderBy, query, writeBatch } from "firebase/firestore";
+import { collection, doc, getDocs, limit, orderBy, query, runTransaction } from "firebase/firestore";
 import { toast } from "sonner";
 import { Download, Loader2, Search, Trash2 } from "lucide-react";
 import { PageHeader } from "@/components/admin/AdminShell";
@@ -10,7 +10,7 @@ import { errorMessage, formatDate, useConfirm } from "@/components/admin/ui";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { categoryLabel, REGISTRATION_DOCUMENTS_COLLECTION, REGISTRATION_PHONES_COLLECTION, REGISTRATIONS_COLLECTION } from "@/builder/blocks/client/Registration";
+import { categoryLabel, MEMBER_QUOTA_DOC, QUOTA_COLLECTION, REGISTRATION_DOCUMENTS_COLLECTION, REGISTRATION_PHONES_COLLECTION, REGISTRATIONS_COLLECTION, type MemberQuota } from "@/builder/blocks/client/Registration";
 import { db } from "@/lib/firebase/client";
 
 type Registration = {
@@ -137,12 +137,16 @@ export default function RegistrationsPage() {
                           onClick={async () => {
                             if (!(await confirm({ title: `¿Eliminar a ${fullName(r)}?`, description: "Se borra la inscripción. El documento, el correo y el teléfono podrán volver a inscribirse.", destructive: true, confirmLabel: "Eliminar" }))) return;
                             try {
-                              const batch = writeBatch(db);
-                              batch.delete(doc(db, REGISTRATIONS_COLLECTION, r.id));
-                              batch.delete(doc(db, REGISTRATION_PHONES_COLLECTION, r.telefono));
-                              if (r.documento) batch.delete(doc(db, REGISTRATION_DOCUMENTS_COLLECTION, r.documento));
-                              await batch.commit();
-                              setRows((prev) => prev?.filter((x) => x.id !== r.id) ?? null);
+                              await runTransaction(db, async (tx) => {
+                                // Una inscripción de miembro libera su cupo.
+                                const quotaRef = doc(db, QUOTA_COLLECTION, MEMBER_QUOTA_DOC);
+                                const quota = r.categoria === "miembro" ? ((await tx.get(quotaRef)).data() as MemberQuota | undefined) : undefined;
+                                tx.delete(doc(db, REGISTRATIONS_COLLECTION, r.id));
+                                tx.delete(doc(db, REGISTRATION_PHONES_COLLECTION, r.telefono));
+                                if (r.documento) tx.delete(doc(db, REGISTRATION_DOCUMENTS_COLLECTION, r.documento));
+                                if (quota && quota.count > 0) tx.update(quotaRef, { count: quota.count - 1 });
+                              });
+                                                            setRows((prev) => prev?.filter((x) => x.id !== r.id) ?? null);
                             } catch (e) {
                               toast.error(errorMessage(e));
                             }

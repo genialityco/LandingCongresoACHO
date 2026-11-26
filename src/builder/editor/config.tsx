@@ -640,6 +640,7 @@ export const puckConfig: Config = {
         successMessage: text("Mensaje al inscribirse"),
         memberFoundMessage: text("Mensaje al encontrar al miembro ACHO"),
         memberMismatchMessage: text("Error: documento no coincide con la categoría"),
+        membersFullMessage: text("Aviso: cupos de Miembros ACHO agotados"),
         duplicateMessage: text("Mensaje si ya estaba inscrito (documento, correo o teléfono)"),
         colors: {
           type: "object",

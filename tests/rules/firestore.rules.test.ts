@@ -232,11 +232,45 @@ describe("inscritos al evento", () => {
     await assertFails(register(db, "a@b.com", "3111111111", "12345678", {}, { phoneEmail: "otro@b.com" }));
     await assertFails(register(db, "a@b.com", "3111111111", "12345678", {}, { docEmail: "otro@b.com" }));
   });
+  /** Inscripción de miembro: el mismo lote toma un cupo (count + 1, ultimo = correo). */
+  function registerMember(db: Firestore, email: string, telefono: string, documento: string, quota: { count: number; limit: number; ultimo?: string } | null) {
+    const batch = writeBatch(db);
+    batch.set(doc(db, "inscritos", email), { categoria: "miembro", documento, nombres: "Carlos", apellidos: "Ruiz", email, telefono, pais: "Perú", perfil: "Hematología", source: "/", createdAt: serverTimestamp() });
+    batch.set(doc(db, "inscritosTelefonos", telefono), { email, createdAt: serverTimestamp() });
+    batch.set(doc(db, "inscritosDocumentos", documento), { email, createdAt: serverTimestamp() });
+    if (quota) batch.set(doc(db, "cupos/miembros"), { ultimo: email, ...quota });
+    return batch.commit();
+  }
+  const seedMembers = (...ids: string[]) =>
+    env.withSecurityRulesDisabled(async (c) => {
+      for (const id of ids) await c.firestore().doc(`miembrosACHO/${id}`).set({ nombres: "Carlos", apellidos: "Ruiz" });
+    });
   it("la categoría Miembro ACHO exige que el documento exista en miembrosACHO", async () => {
-    await env.withSecurityRulesDisabled((c) => c.firestore().doc("miembrosACHO/80123456").set({ nombres: "Carlos", apellidos: "Ruiz" }));
+    await seedMembers("80123456");
     const db = fsOf(env, "anon");
-    await assertFails(register(db, "x@b.com", "3111111112", "70111222", { categoria: "miembro" }));
-    await assertSucceeds(register(db, "c@b.com", "3111111113", "80123456", { categoria: "miembro" }));
+    await assertFails(registerMember(db, "x@b.com", "3111111112", "70111222", { count: 1, limit: 50 }));
+    await assertSucceeds(registerMember(db, "c@b.com", "3111111113", "80123456", { count: 1, limit: 50 }));
+  });
+  it("cada miembro toma un cupo y al agotarse se bloquea la categoría", async () => {
+    await seedMembers("80000001", "80000002", "80000003", "80000004");
+    const db = fsOf(env, "anon");
+    // Sin tomar cupo, o tomando más de uno, o cambiando el límite: rechazado.
+    await assertFails(registerMember(db, "a1@b.com", "3000000001", "80000001", null));
+    await assertFails(registerMember(db, "a1@b.com", "3000000001", "80000001", { count: 2, limit: 50 }));
+    await assertFails(registerMember(db, "a1@b.com", "3000000001", "80000001", { count: 1, limit: 999 }));
+    await assertSucceeds(registerMember(db, "a1@b.com", "3000000001", "80000001", { count: 1, limit: 50 }));
+    // El administrador baja el límite a 2.
+    await assertSucceeds(setDoc(doc(fsOf(env, "admin"), "cupos/miembros"), { count: 1, limit: 2 }));
+    await assertFails(registerMember(db, "a2@b.com", "3000000002", "80000002", { count: 3, limit: 2 }));
+    await assertSucceeds(registerMember(db, "a2@b.com", "3000000002", "80000002", { count: 2, limit: 2 }));
+    // Cupos agotados: ningún miembro más, pero otras categorías sí.
+    await assertFails(registerMember(db, "a3@b.com", "3000000003", "80000003", { count: 3, limit: 2 }));
+    await assertSucceeds(register(db, "a3@b.com", "3000000003", "80000003"));
+    // El público no puede tocar el contador sin una inscripción de miembro nueva.
+    await assertFails(setDoc(doc(db, "cupos/miembros"), { count: 1, limit: 2, ultimo: "a1@b.com" }));
+    await assertFails(setDoc(doc(db, "cupos/miembros"), { count: 3, limit: 3, ultimo: "nadie@b.com" }));
+    await assertSucceeds(getDoc(doc(db, "cupos/miembros")));
+    await assertFails(setDoc(doc(fsOf(env, "editor"), "cupos/miembros"), { count: 0, limit: 50 }));
   });
   it("valida los campos y los condicionales", async () => {
     const db = fsOf(env, "anon");
