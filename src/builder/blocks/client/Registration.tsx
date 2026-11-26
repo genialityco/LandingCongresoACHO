@@ -49,11 +49,14 @@ export type RegistrationTexts = {
 export const REGISTRATION_DEFAULTS: RegistrationTexts = {
   selectPlaceholder: "Selecciona…",
   submitLabel: "INSCRIBIRME",
-  successMessage: "¡Te has registrado en el evento!",
-  duplicateMessage: "Ya existe un registro con este documento, correo o teléfono.",
+  successMessage: "Tu inscripción al congreso quedó registrada correctamente.",
+  duplicateMessage: "Ya existe una inscripción con este documento, correo o teléfono, así que no es necesario registrarte de nuevo.",
   memberMismatchMessage: "El número de identificación no coincide con la categoría de registro seleccionada.",
   memberFoundMessage: "Encontramos tus datos de miembro ACHO. Revísalos antes de continuar.",
 };
+
+/** Textos predeterminados de versiones anteriores, guardados en bloques ya publicados: se reemplazan por los actuales. */
+const LEGACY_TEXTS = new Set(["¡Te has registrado en el evento!", "Ya te has registrado con anterioridad.", "Ya existe un registro con este documento, correo o teléfono.", "Tu inscripción al congreso quedó registrada correctamente. No necesitas hacer nada más."]);
 
 type Values = {
   categoria: string;
@@ -92,7 +95,7 @@ type MemberState = "idle" | "checking" | "found" | "missing" | "error";
  */
 export function RegistrationForm({ texts: given, editing }: { texts: Partial<RegistrationTexts>; editing?: boolean }) {
   // Los bloques guardados antes de añadir un texto no lo traen: se completa con los predeterminados.
-  const texts = { ...REGISTRATION_DEFAULTS, ...Object.fromEntries(Object.entries(given).filter(([k, v]) => k in REGISTRATION_DEFAULTS && v !== undefined && v !== "")) } as RegistrationTexts;
+  const texts = { ...REGISTRATION_DEFAULTS, ...Object.fromEntries(Object.entries(given).filter(([k, v]) => k in REGISTRATION_DEFAULTS && v !== undefined && v !== "" && !LEGACY_TEXTS.has(v as string))) } as RegistrationTexts;
   const [v, setV] = useState<Values>(EMPTY);
   const [state, setState] = useState<"idle" | "sending" | "done" | "already" | "error">("idle");
   const [invalid, setInvalid] = useState("");
@@ -124,7 +127,9 @@ export function RegistrationForm({ texts: given, editing }: { texts: Partial<Reg
       const pais = matchPlace(COUNTRIES, m.pais);
       const departamento = pais === "Colombia" ? matchPlace(Object.keys(COLOMBIA_CITIES), m.departamento) : "";
       const ciudad = departamento ? matchPlace(COLOMBIA_CITIES[departamento], m.ciudad) : "";
-      const perfil = matchPlace(PROFESSIONAL_PROFILES, m.perfil);
+      // Un perfil de la base que no está en la lista se lleva a «Otro» con su texto en «¿Cuál?».
+      const perfilOtro = m.perfil && !matchPlace(PROFESSIONAL_PROFILES, m.perfil) ? m.perfil.trim() : "";
+      const perfil = perfilOtro ? "Otro" : matchPlace(PROFESSIONAL_PROFILES, m.perfil);
       setV((prev) => ({
         ...prev,
         nombres: m.nombres || prev.nombres,
@@ -132,7 +137,7 @@ export function RegistrationForm({ texts: given, editing }: { texts: Partial<Reg
         email: m.email || prev.email,
         telefono: m.telefono || prev.telefono,
         ...(pais ? { pais, departamento, ciudad } : {}),
-        ...(perfil ? { perfil, universidad: perfil === "Fellow" ? m.universidad || prev.universidad : "" } : {}),
+        ...(perfil ? { perfil, universidad: perfil === "Fellow" ? m.universidad || prev.universidad : "", perfilOtro } : {}),
       }));
       setMember("found");
       return "found";
@@ -209,10 +214,40 @@ export function RegistrationForm({ texts: given, editing }: { texts: Partial<Reg
   }
 
   if (state === "done" || state === "already") {
+    const done = state === "done";
+    const summary = done
+      ? [
+          ["Categoría", categoryLabel(v.categoria)],
+          ["Documento", normalizeDocument(v.documento)],
+          ["Correo", v.email.trim().toLowerCase()],
+        ].filter(([, value]) => value)
+      : [];
     return (
-      <p className={`lp-registration-status${state === "already" ? " is-already" : ""}`} role="status">
-        {state === "already" ? texts.duplicateMessage : texts.successMessage}
-      </p>
+      <div className={`lp-registration-status${done ? "" : " is-already"}`} role="status">
+        <p className="lp-registration-status-title">{done ? `¡Inscripción completada${clean(v.nombres) ? `, ${clean(v.nombres).split(" ")[0]}` : ""}!` : "Ya estás inscrito"}</p>
+        <p>{done ? texts.successMessage : texts.duplicateMessage}</p>
+        {summary.length ? (
+          <dl>
+            {summary.map(([k, value]) => (
+              <div key={k}>
+                <dt>{k}</dt>
+                <dd>{value}</dd>
+              </div>
+            ))}
+          </dl>
+        ) : null}
+        <button
+          type="button"
+          onClick={() => {
+            setV(EMPTY);
+            setMember("idle");
+            lookup.current = "";
+            setState("idle");
+          }}
+        >
+          Inscribir a otra persona
+        </button>
+      </div>
     );
   }
 

@@ -167,8 +167,18 @@
 .lp-registration-form select:disabled { opacity: .6; cursor: not-allowed; }
 .lp-registration-form input[aria-invalid] { outline: 2px solid #b91c1c; outline-offset: 1px; }
 .lp-registration-error { margin: 0; color: #b91c1c; font-size: .9em; font-weight: 600; }
-.lp-registration-status { margin: 18px 0 0; padding: 18px 20px; border-radius: 10px; font-weight: 700; font-size: 1.05em; color: var(--lp-reg-btn-text, #111827); background: color-mix(in srgb, var(--lp-reg-btn, #b5c536) 25%, transparent); }
-.lp-registration-status.is-already { background: color-mix(in srgb, #f59e0b 18%, transparent); }
+.lp-registration-status { display: flex; flex-direction: column; gap: 10px; margin: 18px 0 0; padding: 22px 24px; border-radius: 12px; color: #111827; background: color-mix(in srgb, var(--lp-reg-btn, #b5c536) 22%, transparent); border-left: 5px solid var(--lp-reg-btn, #b5c536); }
+.lp-registration-status p { margin: 0; line-height: 1.45; }
+.lp-registration-status-title { font-weight: 700; font-size: 1.25em; }
+.lp-registration-status dl { display: grid; gap: 4px; margin: 4px 0 0; font-size: .92em; }
+.lp-registration-status dl div { display: flex; gap: 8px; flex-wrap: wrap; }
+.lp-registration-status dt { font-weight: 700; }
+.lp-registration-status dt::after { content: ":"; }
+.lp-registration-status dd { margin: 0; overflow-wrap: anywhere; }
+.lp-registration-status button { align-self: flex-start; font: inherit; font-size: .88em; font-weight: 600; background: none; border: 0; padding: 0; color: inherit; text-decoration: underline; cursor: pointer; }
+/* Tras inscribirse, el título «¡Inscríbete ahora!» y su texto ya no aplican. */
+.lp-registration-body:has(.lp-registration-status) :is(.lp-registration-title, .lp-registration-text) { display: none; }
+.lp-registration-status.is-already { background: color-mix(in srgb, #f59e0b 16%, transparent); border-left-color: #f59e0b; }
 @media (max-width: 767px) {
   .lp-registration { grid-template-columns: 1fr; }
   .lp-registration-media img, .lp-registration-media .lp-img-empty { height: auto; }
