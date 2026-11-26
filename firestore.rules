@@ -202,34 +202,51 @@ service cloud.firestore {
     }
 
     // ---------- Inscritos al evento ----------
-    // Público solo CREA. Cada inscripción escribe en un mismo lote inscritos/{correo} e
-    // inscritosTelefonos/{teléfono}, y cada documento exige que el otro exista al final del
-    // lote apuntando a él. Como nunca se permite sobrescribir, un correo o un teléfono ya
-    // usado hace fallar el lote completo (ya estaba inscrito).
+    // Público solo CREA. Cada inscripción escribe en un mismo lote inscritos/{correo},
+    // inscritosTelefonos/{teléfono} e inscritosDocumentos/{documento}, y cada documento exige
+    // que los otros existan al final del lote apuntando a él. Como nunca se permite
+    // sobrescribir, un documento, correo o teléfono ya usado hace fallar el lote (ya inscrito).
+    // Categoría «miembro»: el documento de identidad debe existir en miembrosACHO.
     function shortText(t) {
       return t is string && t.size() <= 120;
+    }
+    function reqText(t) {
+      return t is string && t.size() >= 2 && t.size() <= 120;
     }
     function isPhone(t) {
       return t is string && t.matches('^[0-9]{7,15}$');
     }
-    match /inscritos/{email} {
-      allow create: if email.size() <= 200
+    function isDocumento(t) {
+      return t is string && t.matches('^[A-Z0-9]{4,20}$');
+    }
+    function validRegistration(email) {
+      let d = request.resource.data;
+      return email.size() <= 200
         && email.matches('^[^ @/]+@[^ @/]+[.][^ @/]{2,}$')
-        && request.resource.data.keys().hasOnly(['nombre', 'email', 'telefono', 'genero', 'edad', 'pais',
-                                                 'profesion', 'ambito', 'source', 'createdAt'])
-        && request.resource.data.email == email
-        && request.resource.data.nombre is string
-        && request.resource.data.nombre.size() >= 2 && request.resource.data.nombre.size() <= 120
-        && isPhone(request.resource.data.telefono)
-        && shortText(request.resource.data.get('genero', ''))
-        && request.resource.data.get('edad', 0) is int
-        && request.resource.data.get('edad', 0) >= 0 && request.resource.data.get('edad', 0) <= 120
-        && shortText(request.resource.data.get('pais', ''))
-        && shortText(request.resource.data.get('profesion', ''))
-        && shortText(request.resource.data.get('ambito', ''))
-        && request.resource.data.source is string && request.resource.data.source.size() <= 120
-        && request.resource.data.createdAt == request.time
-        && getAfter(/databases/$(database)/documents/inscritosTelefonos/$(request.resource.data.telefono)).data.email == email;
+        && d.keys().hasOnly(['categoria', 'documento', 'nombres', 'apellidos', 'email', 'telefono', 'pais',
+                             'departamento', 'ciudad', 'perfil', 'universidad', 'perfilOtro', 'source', 'createdAt'])
+        && d.keys().hasAll(['categoria', 'documento', 'nombres', 'apellidos', 'email', 'telefono', 'pais',
+                            'perfil', 'source', 'createdAt'])
+        && d.email == email
+        && d.categoria in ['miembro', 'afines', 'no-miembro']
+        && isDocumento(d.documento)
+        && (d.categoria != 'miembro' || exists(/databases/$(database)/documents/miembrosACHO/$(d.documento)))
+        && reqText(d.nombres) && reqText(d.apellidos)
+        && isPhone(d.telefono)
+        && reqText(d.pais)
+        && shortText(d.get('departamento', '')) && shortText(d.get('ciudad', ''))
+        && (d.pais != 'Colombia' || (reqText(d.get('departamento', '')) && reqText(d.get('ciudad', ''))))
+        && d.perfil in ['Hematología', 'Hematología y Oncología', 'Fellow', 'Medicina Interna', 'Medicina General', 'Otro']
+        && shortText(d.get('universidad', '')) && shortText(d.get('perfilOtro', ''))
+        && (d.perfil != 'Fellow' || reqText(d.get('universidad', '')))
+        && (d.perfil != 'Otro' || reqText(d.get('perfilOtro', '')))
+        && d.source is string && d.source.size() <= 120
+        && d.createdAt == request.time;
+    }
+    match /inscritos/{email} {
+      allow create: if validRegistration(email)
+        && getAfter(/databases/$(database)/documents/inscritosTelefonos/$(request.resource.data.telefono)).data.email == email
+        && getAfter(/databases/$(database)/documents/inscritosDocumentos/$(request.resource.data.documento)).data.email == email;
       allow read: if isStaff();
       allow delete: if isAdmin();
       allow update: if false;
@@ -243,6 +260,29 @@ service cloud.firestore {
       allow read: if isStaff();
       allow delete: if isAdmin();
       allow update: if false;
+    }
+    match /inscritosDocumentos/{documento} {
+      allow create: if isDocumento(documento)
+        && request.resource.data.keys().hasOnly(['email', 'createdAt'])
+        && request.resource.data.email is string
+        && request.resource.data.createdAt == request.time
+        && getAfter(/databases/$(database)/documents/inscritos/$(request.resource.data.email)).data.documento == documento;
+      allow read: if isStaff();
+      allow delete: if isAdmin();
+      allow update: if false;
+    }
+
+    // ---------- Base de miembros ACHO ----------
+    // Id = documento de identidad normalizado. El público solo puede leer UN miembro
+    // conociendo su documento (para verificar la categoría y autocompletar); nunca listar.
+    match /miembrosACHO/{documento} {
+      allow get: if true;
+      allow list: if isStaff();
+      allow create, update: if isAdmin() && isDocumento(documento)
+        && request.resource.data.keys().hasOnly(['nombres', 'apellidos', 'email', 'telefono', 'pais',
+                                                 'departamento', 'ciudad', 'perfil', 'universidad', 'updatedAt'])
+        && reqText(request.resource.data.nombres);
+      allow delete: if isAdmin();
     }
 
     // ---------- Formularios públicos ----------

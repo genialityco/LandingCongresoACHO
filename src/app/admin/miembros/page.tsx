@@ -1,0 +1,243 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { collection, deleteDoc, doc, getDocs, limit, query, serverTimestamp, writeBatch } from "firebase/firestore";
+import { toast } from "sonner";
+import { Loader2, Search, Trash2, Upload } from "lucide-react";
+import { PageHeader } from "@/components/admin/AdminShell";
+import { useAuth } from "@/components/admin/auth";
+import { errorMessage, useConfirm } from "@/components/admin/ui";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { DOCUMENT_RE, MEMBERS_COLLECTION, normalizeDocument, normalizePhone } from "@/builder/blocks/client/Registration";
+import { db } from "@/lib/firebase/client";
+
+type Field = "nombres" | "apellidos" | "email" | "telefono" | "pais" | "departamento" | "ciudad" | "perfil" | "universidad";
+type Member = { id: string } & Partial<Record<Field, string>>;
+
+/** Nombres de columna aceptados en el CSV (sin tildes, en minúsculas). */
+const HEADER_ALIASES: Record<string, Field | "documento"> = {
+  documento: "documento",
+  "documento de identidad": "documento",
+  "numero de documento": "documento",
+  cedula: "documento",
+  identificacion: "documento",
+  "numero de identificacion": "documento",
+  nombres: "nombres",
+  nombre: "nombres",
+  apellidos: "apellidos",
+  apellido: "apellidos",
+  correo: "email",
+  email: "email",
+  "correo electronico": "email",
+  telefono: "telefono",
+  celular: "telefono",
+  pais: "pais",
+  departamento: "departamento",
+  ciudad: "ciudad",
+  municipio: "ciudad",
+  perfil: "perfil",
+  "perfil profesional": "perfil",
+  especialidad: "perfil",
+  universidad: "universidad",
+};
+const headerKey = (h: string) =>
+  h
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/[_\s]+/g, " ")
+    .trim();
+
+/** CSV con «,» o «;» (Excel en español) y comillas dobles. */
+function parseCsv(text: string): string[][] {
+  const firstLine = text.split(/\r?\n/, 1)[0] ?? "";
+  const sep = (firstLine.match(/;/g)?.length ?? 0) > (firstLine.match(/,/g)?.length ?? 0) ? ";" : ",";
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = "";
+  let quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quoted) {
+      if (ch === '"' && text[i + 1] === '"') {
+        cell += '"';
+        i++;
+      } else if (ch === '"') quoted = false;
+      else cell += ch;
+    } else if (ch === '"') quoted = true;
+    else if (ch === sep) {
+      row.push(cell);
+      cell = "";
+    } else if (ch === "\n" || ch === "\r") {
+      if (ch === "\r" && text[i + 1] === "\n") i++;
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = "";
+    } else cell += ch;
+  }
+  if (cell || row.length) {
+    row.push(cell);
+    rows.push(row);
+  }
+  return rows.filter((r) => r.some((c) => c.trim()));
+}
+
+export default function MembersPage() {
+  const { can } = useAuth();
+  const confirm = useConfirm();
+  const [rows, setRows] = useState<Member[] | null>(null);
+  const [search, setSearch] = useState("");
+  const [importing, setImporting] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const snap = await getDocs(query(collection(db, MEMBERS_COLLECTION), limit(10000)));
+      setRows(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Member, "id">) })).sort((a, b) => (a.apellidos ?? "").localeCompare(b.apellidos ?? "", "es")));
+    } catch (e) {
+      toast.error(errorMessage(e));
+      setRows([]);
+    }
+  }, []);
+  useEffect(() => void load(), [load]);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return (rows ?? []).filter((r) => !q || [r.id, r.nombres, r.apellidos, r.email].some((v) => v?.toLowerCase().includes(q)));
+  }, [rows, search]);
+
+  async function importFile(file: File) {
+    setImporting(true);
+    try {
+      const [header, ...data] = parseCsv(await file.text());
+      const cols = (header ?? []).map((h) => HEADER_ALIASES[headerKey(h.replace(/^﻿/, ""))]);
+      if (!cols.includes("documento") || !cols.includes("nombres")) {
+        throw new Error("El CSV debe tener al menos las columnas «documento» y «nombres».");
+      }
+      const members = new Map<string, Partial<Record<Field, string>>>();
+      let skipped = 0;
+      for (const r of data) {
+        const m: Partial<Record<Field, string>> = {};
+        let documento = "";
+        cols.forEach((c, i) => {
+          const value = (r[i] ?? "").trim().replace(/\s+/g, " ").slice(0, 120);
+          if (!c || !value) return;
+          if (c === "documento") documento = normalizeDocument(value);
+          else if (c === "email") m.email = value.toLowerCase();
+          else if (c === "telefono") m.telefono = normalizePhone(value);
+          else m[c] = value;
+        });
+        if (!DOCUMENT_RE.test(documento) || (m.nombres ?? "").length < 2) {
+          skipped++;
+          continue;
+        }
+        members.set(documento, m);
+      }
+      if (!members.size) throw new Error("No se encontró ninguna fila válida.");
+      if (!(await confirm({ title: `¿Importar ${members.size} miembros?`, description: `Los documentos que ya existan se actualizan con los datos del archivo.${skipped ? ` Se omiten ${skipped} filas sin documento o nombre válidos.` : ""}`, confirmLabel: "Importar" }))) return;
+      const entries = [...members];
+      for (let i = 0; i < entries.length; i += 400) {
+        const batch = writeBatch(db);
+        for (const [id, m] of entries.slice(i, i + 400)) batch.set(doc(db, MEMBERS_COLLECTION, id), { ...m, updatedAt: serverTimestamp() });
+        await batch.commit();
+      }
+      toast.success(`${members.size} miembros importados.`);
+      await load();
+    } catch (e) {
+      toast.error(errorMessage(e));
+    } finally {
+      setImporting(false);
+      if (fileRef.current) fileRef.current.value = "";
+    }
+  }
+
+  return (
+    <>
+      <PageHeader
+        title="Miembros ACHO"
+        description="Base con la que se verifica la categoría «Miembro ACHO» del formulario de inscripción y se autocompletan sus datos. Importa un CSV con las columnas: documento, nombres, apellidos, correo, telefono, pais, departamento, ciudad, perfil (solo documento y nombres son obligatorias)."
+        actions={
+          can.admin ? (
+            <>
+              <input ref={fileRef} type="file" accept=".csv,text/csv" hidden onChange={(e) => e.target.files?.[0] && importFile(e.target.files[0])} />
+              <Button onClick={() => fileRef.current?.click()} disabled={importing}>
+                {importing ? <Loader2 className="animate-spin" /> : <Upload />} Importar CSV
+              </Button>
+            </>
+          ) : null
+        }
+      />
+      <div className="space-y-4 p-8">
+        <p className="max-w-3xl text-sm text-muted-foreground">
+          Cualquier persona que conozca un número de documento puede ver los datos de ese miembro en el formulario (así funciona el autocompletado). Importa solo los campos que deban aparecer prellenados.
+        </p>
+        <div className="flex items-center gap-3">
+          <div className="relative w-80">
+            <Search className="absolute top-2 left-2 size-4 text-muted-foreground" />
+            <Input className="pl-8" placeholder="Buscar documento, nombre o correo…" value={search} onChange={(e) => setSearch(e.target.value)} />
+          </div>
+          {rows ? <span className="text-sm text-muted-foreground">{filtered.length} de {rows.length}</span> : null}
+        </div>
+        {rows === null ? (
+          <Loader2 className="animate-spin text-muted-foreground" />
+        ) : rows.length === 0 ? (
+          <p className="text-sm text-muted-foreground">Todavía no hay miembros cargados.</p>
+        ) : (
+          <div className="rounded-xl border">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Documento</TableHead>
+                  <TableHead>Nombres</TableHead>
+                  <TableHead>Apellidos</TableHead>
+                  <TableHead>Correo</TableHead>
+                  <TableHead>Teléfono</TableHead>
+                  <TableHead>Ubicación</TableHead>
+                  <TableHead>Perfil</TableHead>
+                  <TableHead />
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {filtered.slice(0, 500).map((r) => (
+                  <TableRow key={r.id}>
+                    <TableCell className="font-mono text-xs">{r.id}</TableCell>
+                    <TableCell className="font-medium">{r.nombres}</TableCell>
+                    <TableCell>{r.apellidos || "—"}</TableCell>
+                    <TableCell>{r.email || "—"}</TableCell>
+                    <TableCell className="font-mono text-xs">{r.telefono || "—"}</TableCell>
+                    <TableCell className="max-w-48 whitespace-normal">{[r.ciudad, r.departamento, r.pais].filter(Boolean).join(", ") || "—"}</TableCell>
+                    <TableCell>{r.perfil || "—"}</TableCell>
+                    <TableCell className="text-right">
+                      {can.admin ? (
+                        <Button
+                          size="icon-sm"
+                          variant="ghost"
+                          aria-label={`Eliminar ${r.id}`}
+                          onClick={async () => {
+                            if (!(await confirm({ title: `¿Eliminar a ${r.nombres} ${r.apellidos ?? ""}?`, description: "Ya no podrá inscribirse con la categoría «Miembro ACHO».", destructive: true, confirmLabel: "Eliminar" }))) return;
+                            try {
+                              await deleteDoc(doc(db, MEMBERS_COLLECTION, r.id));
+                              setRows((prev) => prev?.filter((x) => x.id !== r.id) ?? null);
+                            } catch (e) {
+                              toast.error(errorMessage(e));
+                            }
+                          }}
+                        >
+                          <Trash2 />
+                        </Button>
+                      ) : null}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+            {filtered.length > 500 ? <p className="p-3 text-sm text-muted-foreground">Se muestran los primeros 500. Usa la búsqueda para encontrar un miembro.</p> : null}
+          </div>
+        )}
+      </div>
+    </>
+  );
+}

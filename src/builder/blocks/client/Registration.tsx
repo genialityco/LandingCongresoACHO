@@ -1,10 +1,25 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent, type InputHTMLAttributes } from "react";
+import { COLOMBIA_CITIES, COUNTRIES } from "@/lib/data/places";
 
 export const REGISTRATIONS_COLLECTION = "inscritos";
 export const REGISTRATION_PHONES_COLLECTION = "inscritosTelefonos";
+export const REGISTRATION_DOCUMENTS_COLLECTION = "inscritosDocumentos";
+/** Base de miembros ACHO: `miembrosACHO/{documento}`. El público solo puede leer un documento por su id. */
+export const MEMBERS_COLLECTION = "miembrosACHO";
 const EMAIL_RE = /^[^\s@/]+@[^\s@/]+\.[^\s@/]{2,}$/;
+
+/** Categorías de registro. El valor se guarda en Firestore y las reglas lo validan. */
+export const REGISTRATION_CATEGORIES = [
+  { value: "miembro", label: "Miembro ACHO (Emérito, Número o Adherente a paz y salvo)" },
+  { value: "afines", label: "Enfermeros, Estudiantes de Medicina y otras afines" },
+  { value: "no-miembro", label: "No Miembros ACHO" },
+] as const;
+export type RegistrationCategory = (typeof REGISTRATION_CATEGORIES)[number]["value"];
+export const categoryLabel = (v?: string) => REGISTRATION_CATEGORIES.find((c) => c.value === v)?.label ?? v ?? "";
+
+export const PROFESSIONAL_PROFILES = ["Hematología", "Hematología y Oncología", "Fellow", "Medicina Interna", "Medicina General", "Otro"] as const;
 
 /** Solo dígitos; quita el indicativo de Colombia para que "+57 315…" y "315…" sean el mismo número. */
 export function normalizePhone(raw: string) {
@@ -12,120 +27,183 @@ export function normalizePhone(raw: string) {
   return digits.length === 12 && digits.startsWith("57") ? digits.slice(2) : digits;
 }
 
-/** Lista de opciones escrita en el editor (una por línea o separadas por coma). */
-export function parseOptions(raw?: string) {
-  return (raw ?? "")
-    .split(/[\n,]/)
-    .map((o) => o.trim())
-    .filter(Boolean);
+/** Documento de identidad: alfanumérico en mayúsculas, sin puntos, guiones ni espacios ("1.020.304-5" → "10203045"). */
+export function normalizeDocument(raw: string) {
+  return raw
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, "");
 }
+export const DOCUMENT_RE = /^[A-Z0-9]{4,20}$/;
 
 export type RegistrationTexts = {
-  nameLabel: string;
-  namePlaceholder: string;
-  emailLabel: string;
-  emailPlaceholder: string;
-  phoneLabel: string;
-  phonePlaceholder: string;
-  genderLabel: string;
-  genderOptions: string;
-  ageLabel: string;
-  agePlaceholder: string;
-  countryLabel: string;
-  countryOptions: string;
-  professionLabel: string;
-  professionOptions: string;
-  areaLabel: string;
-  areaOptions: string;
   selectPlaceholder: string;
   submitLabel: string;
   successMessage: string;
   duplicateMessage: string;
+  memberMismatchMessage: string;
+  memberFoundMessage: string;
 };
 
 export const REGISTRATION_DEFAULTS: RegistrationTexts = {
-  nameLabel: "Nombre",
-  namePlaceholder: "Nombre Completo",
-  emailLabel: "Correo Electrónico",
-  emailPlaceholder: "ejemplo@ejemplo.com",
-  phoneLabel: "Teléfono",
-  phonePlaceholder: "Número de teléfono",
-  genderLabel: "Género",
-  genderOptions: "Femenino, Masculino, No binario, Prefiero no decirlo",
-  ageLabel: "Edad",
-  agePlaceholder: "Edad",
-  countryLabel: "País",
-  countryOptions:
-    "Colombia, Argentina, Bolivia, Brasil, Chile, Costa Rica, Cuba, Ecuador, El Salvador, España, Guatemala, Honduras, México, Nicaragua, Panamá, Paraguay, Perú, Portugal, Puerto Rico, República Dominicana, Uruguay, Venezuela, Estados Unidos, Otro",
-  professionLabel: "Profesión",
-  professionOptions:
-    "Oncólogo médico, Oncólogo clínico, Oncólogo quirúrgico, Oncólogo radioterápico / radioterapeuta, Patólogo, Radiólogo, Especialista en cuidados paliativos, Enfermero/a en oncología, Médico de atención primaria, Investigador clínico y científico, Profesional de la salud, Residente, Interno, Otro",
-  areaLabel: "Ámbito de actividad profesional",
-  areaOptions:
-    "Hospital universitario, Hospital general (con funciones de docencia), Hospital general (sin funciones de docencia), Centro integral de cáncer, Práctica privada, Institución académica, Organización de investigación sin ánimo de lucro, Industria farmacéutica, Empresa de biotecnología, Otro",
   selectPlaceholder: "Selecciona…",
   submitLabel: "INSCRIBIRME",
   successMessage: "¡Te has registrado en el evento!",
-  duplicateMessage: "Ya te has registrado con anterioridad.",
+  duplicateMessage: "Ya existe un registro con este documento, correo o teléfono.",
+  memberMismatchMessage: "El número de identificación no coincide con la categoría de registro seleccionada.",
+  memberFoundMessage: "Encontramos tus datos de miembro ACHO. Revísalos antes de continuar.",
 };
 
-/** Valor de texto acotado del formulario. */
-const field = (form: FormData, name: string, max = 120) => String(form.get(name) ?? "").trim().replace(/\s+/g, " ").slice(0, max);
+type Values = {
+  categoria: string;
+  documento: string;
+  nombres: string;
+  apellidos: string;
+  email: string;
+  telefono: string;
+  pais: string;
+  departamento: string;
+  ciudad: string;
+  perfil: string;
+  universidad: string;
+  perfilOtro: string;
+};
+const EMPTY: Values = { categoria: "", documento: "", nombres: "", apellidos: "", email: "", telefono: "", pais: "", departamento: "", ciudad: "", perfil: "", universidad: "", perfilOtro: "" };
+
+/** Texto acotado y con espacios simples. */
+const clean = (v: string, max = 120) => v.trim().replace(/\s+/g, " ").slice(0, max);
+
+/** Busca el municipio en la DIVIPOLA sin importar mayúsculas ni tildes. */
+function matchPlace(list: readonly string[], raw?: string) {
+  const key = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
+  const k = key(raw ?? "");
+  return k ? (list.find((x) => key(x) === k) ?? "") : "";
+}
+
+type MemberState = "idle" | "checking" | "found" | "missing" | "error";
 
 /**
- * Inscripción al evento. Escribe en un lote atómico `inscritos/{correo}` y
- * `inscritosTelefonos/{teléfono}`: las reglas solo permiten crear (nunca sobrescribir),
- * así que si el correo o el teléfono ya existen el lote completo se rechaza.
+ * Inscripción al V Congreso y IV Cumbre Iberoamericana de Hematología 2027.
+ * Escribe en un lote atómico `inscritos/{correo}`, `inscritosTelefonos/{teléfono}` e
+ * `inscritosDocumentos/{documento}`: las reglas solo permiten crear (nunca sobrescribir),
+ * así que si el documento, el correo o el teléfono ya existen el lote completo se rechaza.
+ * Si la categoría es «Miembro ACHO», el documento debe existir en `miembrosACHO`.
  */
 export function RegistrationForm({ texts: given, editing }: { texts: Partial<RegistrationTexts>; editing?: boolean }) {
-  // Los bloques guardados antes de añadir un campo no traen su texto: se completa con los predeterminados.
-  const texts = { ...REGISTRATION_DEFAULTS, ...Object.fromEntries(Object.entries(given).filter(([, v]) => v !== undefined && v !== "")) } as RegistrationTexts;
+  // Los bloques guardados antes de añadir un texto no lo traen: se completa con los predeterminados.
+  const texts = { ...REGISTRATION_DEFAULTS, ...Object.fromEntries(Object.entries(given).filter(([k, v]) => k in REGISTRATION_DEFAULTS && v !== undefined && v !== "")) } as RegistrationTexts;
+  const [v, setV] = useState<Values>(EMPTY);
   const [state, setState] = useState<"idle" | "sending" | "done" | "already" | "error">("idle");
   const [invalid, setInvalid] = useState("");
+  const [member, setMember] = useState<MemberState>("idle");
+  /** Documento de la última consulta: descarta respuestas que llegan tarde. */
+  const lookup = useRef("");
+
+  const set = (patch: Partial<Values>) => setV((prev) => ({ ...prev, ...patch }));
+
+  /** Consulta la base de miembros y autocompleta los campos disponibles. */
+  async function checkMember(categoria: string, rawDocument: string): Promise<MemberState> {
+    const documento = normalizeDocument(rawDocument);
+    if (editing || categoria !== "miembro" || !DOCUMENT_RE.test(documento)) {
+      lookup.current = "";
+      setMember("idle");
+      return "idle";
+    }
+    lookup.current = documento;
+    setMember("checking");
+    try {
+      const [{ db }, { doc, getDoc }] = await Promise.all([import("@/lib/firebase/client"), import("firebase/firestore")]);
+      const snap = await getDoc(doc(db, MEMBERS_COLLECTION, documento));
+      if (lookup.current !== documento) return "idle";
+      if (!snap.exists()) {
+        setMember("missing");
+        return "missing";
+      }
+      const m = snap.data() as Partial<Record<keyof Values, string>>;
+      const pais = matchPlace(COUNTRIES, m.pais);
+      const departamento = pais === "Colombia" ? matchPlace(Object.keys(COLOMBIA_CITIES), m.departamento) : "";
+      const ciudad = departamento ? matchPlace(COLOMBIA_CITIES[departamento], m.ciudad) : "";
+      const perfil = matchPlace(PROFESSIONAL_PROFILES, m.perfil);
+      setV((prev) => ({
+        ...prev,
+        nombres: m.nombres || prev.nombres,
+        apellidos: m.apellidos || prev.apellidos,
+        email: m.email || prev.email,
+        telefono: m.telefono || prev.telefono,
+        ...(pais ? { pais, departamento, ciudad } : {}),
+        ...(perfil ? { perfil, universidad: perfil === "Fellow" ? m.universidad || prev.universidad : "" } : {}),
+      }));
+      setMember("found");
+      return "found";
+    } catch {
+      if (lookup.current === documento) setMember("error");
+      return "error";
+    }
+  }
 
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (editing) return;
-    const form = new FormData(e.currentTarget);
-    if (form.get("_website")) return setState("done");
-    const nombre = field(form, "nombre");
-    const email = String(form.get("email") ?? "").trim().toLowerCase();
-    const telefono = normalizePhone(String(form.get("telefono") ?? ""));
-    const genero = field(form, "genero");
-    const edad = Number(form.get("edad"));
-    const pais = field(form, "pais");
-    const profesion = field(form, "profesion");
-    const ambito = field(form, "ambito");
-    if (nombre.length < 2) return setInvalid("Escribe tu nombre completo.");
-    if (!EMAIL_RE.test(email) || email.length > 200) return setInvalid("Escribe un correo válido.");
-    if (!/^[0-9]{7,15}$/.test(telefono)) return setInvalid("Escribe un número de teléfono válido.");
-    if (!genero) return setInvalid(`Completa el campo «${texts.genderLabel}».`);
-    if (!Number.isInteger(edad) || edad < 10 || edad > 120) return setInvalid("Escribe una edad válida.");
-    if (!pais) return setInvalid(`Completa el campo «${texts.countryLabel}».`);
-    if (!profesion) return setInvalid(`Completa el campo «${texts.professionLabel}».`);
-    if (!ambito) return setInvalid(`Completa el campo «${texts.areaLabel}».`);
+    if (new FormData(e.currentTarget).get("_website")) return setState("done");
+    const categoria = v.categoria as RegistrationCategory;
+    const documento = normalizeDocument(v.documento);
+    const nombres = clean(v.nombres);
+    const apellidos = clean(v.apellidos);
+    const email = v.email.trim().toLowerCase();
+    const telefono = normalizePhone(v.telefono);
+    const pais = clean(v.pais);
+    const isColombia = pais === "Colombia";
+    const departamento = isColombia ? clean(v.departamento) : "";
+    const ciudad = isColombia ? clean(v.ciudad) : "";
+    const perfil = clean(v.perfil);
+    const universidad = perfil === "Fellow" ? clean(v.universidad) : "";
+    const perfilOtro = perfil === "Otro" ? clean(v.perfilOtro) : "";
+
+    if (!REGISTRATION_CATEGORIES.some((c) => c.value === categoria)) return setInvalid("Selecciona la categoría de registro.");
+    if (!DOCUMENT_RE.test(documento)) return setInvalid("Escribe un documento de identidad válido (solo letras y números).");
+    if (nombres.length < 2) return setInvalid("Escribe tus nombres.");
+    if (apellidos.length < 2) return setInvalid("Escribe tus apellidos.");
+    if (!EMAIL_RE.test(email) || email.length > 200) return setInvalid("Escribe un correo electrónico válido (debe incluir @).");
+    if (!/^[0-9]{7,15}$/.test(telefono)) return setInvalid("Escribe un número de teléfono válido (solo números).");
+    if (!pais) return setInvalid("Selecciona tu país.");
+    if (isColombia && (!departamento || !ciudad)) return setInvalid("Selecciona el departamento y la ciudad.");
+    if (!perfil) return setInvalid("Selecciona tu perfil profesional.");
+    if (perfil === "Fellow" && universidad.length < 2) return setInvalid("Indica la universidad del programa.");
+    if (perfil === "Otro" && perfilOtro.length < 2) return setInvalid("Indica cuál es tu perfil profesional.");
+
     setInvalid("");
     setState("sending");
+    if (categoria === "miembro") {
+      const result = member === "found" && lookup.current === documento ? "found" : await checkMember(categoria, documento);
+      if (result === "missing") return setState("idle");
+      if (result !== "found") return setState("error");
+    }
     try {
       const [{ db }, { doc, serverTimestamp, writeBatch }] = await Promise.all([import("@/lib/firebase/client"), import("firebase/firestore")]);
       const batch = writeBatch(db);
       batch.set(doc(db, REGISTRATIONS_COLLECTION, email), {
-        nombre,
+        categoria,
+        documento,
+        nombres,
+        apellidos,
         email,
         telefono,
-        genero,
-        edad,
         pais,
-        profesion,
-        ambito,
+        departamento,
+        ciudad,
+        perfil,
+        universidad,
+        perfilOtro,
         source: window.location.pathname.slice(0, 120) || "/",
         createdAt: serverTimestamp(),
       });
       batch.set(doc(db, REGISTRATION_PHONES_COLLECTION, telefono), { email, createdAt: serverTimestamp() });
+      batch.set(doc(db, REGISTRATION_DOCUMENTS_COLLECTION, documento), { email, createdAt: serverTimestamp() });
       await batch.commit();
       setState("done");
     } catch (err) {
-      // La regla rechaza sobrescribir: el correo o el teléfono ya estaban inscritos.
+      // La regla rechaza sobrescribir: el documento, el correo o el teléfono ya estaban inscritos.
       setState((err as { code?: string }).code === "permission-denied" ? "already" : "error");
     }
   }
@@ -138,50 +216,108 @@ export function RegistrationForm({ texts: given, editing }: { texts: Partial<Reg
     );
   }
 
-  /** Lista desplegable si hay opciones; si se dejan vacías, texto libre. */
-  const choice = (name: string, label: string, options: string, wide = false) => {
-    const list = parseOptions(options);
-    return (
-      <label className={wide ? "is-wide" : undefined}>
-        <span>{label}</span>
-        {list.length ? (
-          <select name={name} required defaultValue="">
-            <option value="" disabled>
-              {texts.selectPlaceholder}
+  const select = (name: keyof Values, label: string, options: readonly (string | { value: string; label: string })[], wide = false, onChange?: (value: string) => void) => (
+    <label className={wide ? "is-wide" : undefined}>
+      <span>{label}</span>
+      <select name={name} required value={v[name]} onChange={(e) => (onChange ? onChange(e.target.value) : set({ [name]: e.target.value }))}>
+        <option value="" disabled>
+          {texts.selectPlaceholder}
+        </option>
+        {options.map((o) =>
+          typeof o === "string" ? (
+            <option key={o}>{o}</option>
+          ) : (
+            <option key={o.value} value={o.value}>
+              {o.label}
             </option>
-            {list.map((o) => (
-              <option key={o}>{o}</option>
-            ))}
-          </select>
-        ) : (
-          <input type="text" name={name} required maxLength={120} placeholder={label} />
+          ),
         )}
-      </label>
-    );
-  };
+      </select>
+    </label>
+  );
+
+  const input = (name: keyof Values, label: string, props: InputHTMLAttributes<HTMLInputElement> = {}, wide = false) => (
+    <label className={wide ? "is-wide" : undefined}>
+      <span>{label}</span>
+      <input type="text" name={name} required maxLength={120} value={v[name]} onChange={(e) => set({ [name]: e.target.value })} {...props} />
+    </label>
+  );
+
+  const countries = ["Colombia", ...COUNTRIES.filter((c) => c !== "Colombia")];
 
   return (
     <form className="lp-registration-form" onSubmit={onSubmit} noValidate>
-      <label className="is-wide">
-        <span>{texts.nameLabel}</span>
-        <input type="text" name="nombre" required autoComplete="name" maxLength={120} placeholder={texts.namePlaceholder} />
-      </label>
-      <label>
-        <span>{texts.emailLabel}</span>
-        <input type="email" name="email" required autoComplete="email" maxLength={200} placeholder={texts.emailPlaceholder} />
-      </label>
-      <label>
-        <span>{texts.phoneLabel}</span>
-        <input type="tel" name="telefono" required autoComplete="tel" inputMode="tel" maxLength={20} placeholder={texts.phonePlaceholder} />
-      </label>
-      {choice("genero", texts.genderLabel, texts.genderOptions)}
-      <label>
-        <span>{texts.ageLabel}</span>
-        <input type="number" name="edad" required min={10} max={120} inputMode="numeric" placeholder={texts.agePlaceholder} />
-      </label>
-      {choice("pais", texts.countryLabel, texts.countryOptions)}
-      {choice("profesion", texts.professionLabel, texts.professionOptions)}
-      {choice("ambito", texts.areaLabel, texts.areaOptions, true)}
+      {select("categoria", "Categoría de registro", REGISTRATION_CATEGORIES, true, (categoria) => {
+        set({ categoria });
+        void checkMember(categoria, v.documento);
+      })}
+      {input(
+        "documento",
+        "Documento de identidad",
+        {
+          maxLength: 30,
+          autoComplete: "off",
+          placeholder: "Número de documento",
+          onChange: (e) => {
+            set({ documento: e.target.value });
+            if (member !== "idle") {
+              lookup.current = "";
+              setMember("idle");
+            }
+          },
+          onBlur: (e) => void checkMember(v.categoria, e.target.value),
+          "aria-invalid": member === "missing" || undefined,
+        },
+        true,
+      )}
+      {member === "checking" ? (
+        <p className="lp-registration-note is-wide" role="status">
+          Verificando en la base de miembros ACHO…
+        </p>
+      ) : member === "found" ? (
+        <p className="lp-registration-note is-wide" role="status">
+          {texts.memberFoundMessage}
+        </p>
+      ) : member === "missing" ? (
+        <p className="lp-registration-error is-wide" role="alert">
+          {texts.memberMismatchMessage}
+        </p>
+      ) : member === "error" ? (
+        <p className="lp-registration-error is-wide" role="alert">
+          No se pudo verificar la membresía. Inténtalo de nuevo.
+        </p>
+      ) : null}
+      {input("nombres", "Nombres", { autoComplete: "given-name", placeholder: "Nombres" })}
+      {input("apellidos", "Apellidos", { autoComplete: "family-name", placeholder: "Apellidos" })}
+      {input("email", "Correo electrónico", { type: "email", autoComplete: "email", maxLength: 200, placeholder: "ejemplo@ejemplo.com" })}
+      {input("telefono", "Teléfono", {
+        type: "tel",
+        autoComplete: "tel",
+        inputMode: "numeric",
+        maxLength: 15,
+        placeholder: "Número de teléfono",
+        onChange: (e) => set({ telefono: e.target.value.replace(/\D/g, "") }),
+      })}
+      {select("pais", "País", countries, true, (pais) => set({ pais, departamento: "", ciudad: "" }))}
+      {v.pais === "Colombia" ? (
+        <>
+          {select("departamento", "Departamento", Object.keys(COLOMBIA_CITIES), false, (departamento) => set({ departamento, ciudad: "" }))}
+          <label>
+            <span>Ciudad</span>
+            <select name="ciudad" required value={v.ciudad} disabled={!v.departamento} onChange={(e) => set({ ciudad: e.target.value })}>
+              <option value="" disabled>
+                {v.departamento ? texts.selectPlaceholder : "Primero elige el departamento"}
+              </option>
+              {(COLOMBIA_CITIES[v.departamento] ?? []).map((c) => (
+                <option key={c}>{c}</option>
+              ))}
+            </select>
+          </label>
+        </>
+      ) : null}
+      {select("perfil", "Perfil profesional", PROFESSIONAL_PROFILES, true)}
+      {v.perfil === "Fellow" ? input("universidad", "Indique Universidad del programa", { placeholder: "Universidad" }, true) : null}
+      {v.perfil === "Otro" ? input("perfilOtro", "¿Cuál?", { placeholder: "Perfil profesional" }, true) : null}
       <input type="text" name="_website" tabIndex={-1} autoComplete="off" aria-hidden style={{ position: "absolute", left: -9999 }} />
       {invalid ? (
         <p className="lp-registration-error is-wide" role="alert">
@@ -193,7 +329,7 @@ export function RegistrationForm({ texts: given, editing }: { texts: Partial<Reg
           No se pudo completar la inscripción. Inténtalo de nuevo.
         </p>
       ) : null}
-      <button type="submit" className="is-wide" disabled={state === "sending"}>
+      <button type="submit" className="is-wide" disabled={state === "sending" || member === "checking"}>
         {state === "sending" ? "Enviando…" : texts.submitLabel}
       </button>
     </form>

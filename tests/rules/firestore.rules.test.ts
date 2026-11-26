@@ -193,40 +193,87 @@ describe("suscriptores del newsletter", () => {
 });
 
 describe("inscritos al evento", () => {
-  function register(db: Firestore, email: string, telefono: string, extra: Record<string, unknown> = {}, phoneEmail = email) {
+  type Extra = Record<string, unknown>;
+  function register(db: Firestore, email: string, telefono: string, documento: string, extra: Extra = {}, links: { phoneEmail?: string; docEmail?: string } = {}) {
     const batch = writeBatch(db);
-    batch.set(doc(db, "inscritos", email), { nombre: "Ana Pérez", email, telefono, genero: "Femenino", edad: 34, pais: "Colombia", profesion: "Médico(a) hematólogo(a)", ambito: "Académico / Investigación", source: "/formulario", createdAt: serverTimestamp(), ...extra });
-    batch.set(doc(db, "inscritosTelefonos", telefono), { email: phoneEmail, createdAt: serverTimestamp() });
+    batch.set(doc(db, "inscritos", email), {
+      categoria: "no-miembro",
+      documento,
+      nombres: "Ana",
+      apellidos: "Pérez",
+      email,
+      telefono,
+      pais: "Colombia",
+      departamento: "Antioquia",
+      ciudad: "Medellín",
+      perfil: "Hematología",
+      universidad: "",
+      perfilOtro: "",
+      source: "/formulario",
+      createdAt: serverTimestamp(),
+      ...extra,
+    });
+    batch.set(doc(db, "inscritosTelefonos", telefono), { email: links.phoneEmail ?? email, createdAt: serverTimestamp() });
+    batch.set(doc(db, "inscritosDocumentos", documento), { email: links.docEmail ?? email, createdAt: serverTimestamp() });
     return batch.commit();
   }
-  it("se inscribe una vez; correo o teléfono repetidos se rechazan", async () => {
+  it("se inscribe una vez; documento, correo o teléfono repetidos se rechazan", async () => {
     const db = fsOf(env, "anon");
-    await assertSucceeds(register(db, "ana@correo.com", "3155555555"));
-    await assertFails(register(db, "ana@correo.com", "3001112233"));
-    await assertFails(register(db, "otra@correo.com", "3155555555"));
-    await assertSucceeds(register(db, "otra@correo.com", "3001112233"));
+    await assertSucceeds(register(db, "ana@correo.com", "3155555555", "1020304050"));
+    await assertFails(register(db, "ana@correo.com", "3001112233", "999888777"));
+    await assertFails(register(db, "otra@correo.com", "3155555555", "999888777"));
+    await assertFails(register(db, "otra@correo.com", "3001112233", "1020304050"));
+    await assertSucceeds(register(db, "otra@correo.com", "3001112233", "999888777"));
   });
-  it("no se puede escribir solo uno de los dos documentos ni cruzarlos", async () => {
+  it("no se puede escribir solo uno de los documentos ni cruzarlos", async () => {
     const db = fsOf(env, "anon");
-    await assertFails(setDoc(doc(db, "inscritos/a@b.com"), { nombre: "Ana", email: "a@b.com", telefono: "3111111111", source: "/", createdAt: serverTimestamp() }));
     await assertFails(setDoc(doc(db, "inscritosTelefonos/3111111111"), { email: "a@b.com", createdAt: serverTimestamp() }));
-    await assertFails(register(db, "a@b.com", "3111111111", {}, "otro@b.com"));
+    await assertFails(setDoc(doc(db, "inscritosDocumentos/12345678"), { email: "a@b.com", createdAt: serverTimestamp() }));
+    await assertFails(register(db, "a@b.com", "3111111111", "12345678", {}, { phoneEmail: "otro@b.com" }));
+    await assertFails(register(db, "a@b.com", "3111111111", "12345678", {}, { docEmail: "otro@b.com" }));
   });
-  it("valida los campos", async () => {
+  it("la categoría Miembro ACHO exige que el documento exista en miembrosACHO", async () => {
+    await env.withSecurityRulesDisabled((c) => c.firestore().doc("miembrosACHO/80123456").set({ nombres: "Carlos", apellidos: "Ruiz" }));
     const db = fsOf(env, "anon");
-    await assertFails(register(db, "no-es-correo", "3111111111"));
-    await assertFails(register(db, "a@b.com", "31-11"));
-    await assertFails(register(db, "a@b.com", "3111111111", { nombre: "" }));
-    await assertFails(register(db, "a@b.com", "3111111111", { admin: true }));
-    await assertFails(register(db, "a@b.com", "3111111111", { edad: "34" }));
-    await assertFails(register(db, "a@b.com", "3111111111", { pais: "x".repeat(121) }));
+    await assertFails(register(db, "x@b.com", "3111111112", "70111222", { categoria: "miembro" }));
+    await assertSucceeds(register(db, "c@b.com", "3111111113", "80123456", { categoria: "miembro" }));
+  });
+  it("valida los campos y los condicionales", async () => {
+    const db = fsOf(env, "anon");
+    await assertFails(register(db, "no-es-correo", "3111111111", "12345678"));
+    await assertFails(register(db, "a@b.com", "31-11", "12345678"));
+    await assertFails(register(db, "a@b.com", "3111111111", "12.345.678"));
+    await assertFails(register(db, "a@b.com", "3111111111", "12345678", { nombres: "" }));
+    await assertFails(register(db, "a@b.com", "3111111111", "12345678", { admin: true }));
+    await assertFails(register(db, "a@b.com", "3111111111", "12345678", { categoria: "vip" }));
+    await assertFails(register(db, "a@b.com", "3111111111", "12345678", { perfil: "Cirugía" }));
+    await assertFails(register(db, "a@b.com", "3111111111", "12345678", { ciudad: "" }));
+    await assertFails(register(db, "a@b.com", "3111111111", "12345678", { perfil: "Fellow" }));
+    await assertFails(register(db, "a@b.com", "3111111111", "12345678", { perfil: "Otro" }));
+    await assertSucceeds(register(db, "a@b.com", "3111111111", "12345678", { pais: "Perú", departamento: "", ciudad: "", perfil: "Fellow", universidad: "Universidad Nacional" }));
+    await assertSucceeds(register(db, "b@b.com", "3111111119", "AB123456", { perfil: "Otro", perfilOtro: "Bacteriología" }));
   });
   it("solo el staff lee y solo admin elimina", async () => {
-    await register(fsOf(env, "anon"), "x@y.com", "3222222222");
+    await register(fsOf(env, "anon"), "x@y.com", "3222222222", "55555555");
     await assertFails(getDocs(collection(fsOf(env, "anon"), "inscritos")));
     await assertSucceeds(getDocs(collection(fsOf(env, "viewer"), "inscritos")));
     await assertFails(deleteDoc(doc(fsOf(env, "editor"), "inscritos/x@y.com")));
     await assertSucceeds(deleteDoc(doc(fsOf(env, "admin"), "inscritos/x@y.com")));
     await assertSucceeds(deleteDoc(doc(fsOf(env, "admin"), "inscritosTelefonos/3222222222")));
+    await assertSucceeds(deleteDoc(doc(fsOf(env, "admin"), "inscritosDocumentos/55555555")));
+  });
+});
+
+describe("miembros ACHO", () => {
+  it("el público consulta un documento por id pero no lista; solo admin escribe", async () => {
+    await env.withSecurityRulesDisabled((c) => c.firestore().doc("miembrosACHO/80123456").set({ nombres: "Carlos" }));
+    await assertSucceeds(getDoc(doc(fsOf(env, "anon"), "miembrosACHO/80123456")));
+    await assertFails(getDocs(collection(fsOf(env, "anon"), "miembrosACHO")));
+    await assertSucceeds(getDocs(collection(fsOf(env, "viewer"), "miembrosACHO")));
+    await assertFails(setDoc(doc(fsOf(env, "anon"), "miembrosACHO/90000000"), { nombres: "Falso" }));
+    await assertFails(setDoc(doc(fsOf(env, "editor"), "miembrosACHO/90000000"), { nombres: "Falso" }));
+    await assertSucceeds(setDoc(doc(fsOf(env, "admin"), "miembrosACHO/90000000"), { nombres: "Real", apellidos: "Miembro" }));
+    await assertFails(setDoc(doc(fsOf(env, "admin"), "miembrosACHO/90000000"), { nombres: "Real", rol: "x" }));
+    await assertSucceeds(deleteDoc(doc(fsOf(env, "admin"), "miembrosACHO/90000000")));
   });
 });

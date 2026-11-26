@@ -10,22 +10,34 @@ import { errorMessage, formatDate, useConfirm } from "@/components/admin/ui";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { REGISTRATION_PHONES_COLLECTION, REGISTRATIONS_COLLECTION } from "@/builder/blocks/client/Registration";
+import { categoryLabel, REGISTRATION_DOCUMENTS_COLLECTION, REGISTRATION_PHONES_COLLECTION, REGISTRATIONS_COLLECTION } from "@/builder/blocks/client/Registration";
 import { db } from "@/lib/firebase/client";
 
 type Registration = {
   id: string;
-  nombre: string;
+  categoria?: string;
+  documento?: string;
+  nombres?: string;
+  apellidos?: string;
+  /** Inscripciones anteriores al formato 2027 guardaban el nombre completo en un solo campo. */
+  nombre?: string;
   email: string;
   telefono: string;
-  genero?: string;
-  edad?: number;
   pais?: string;
+  departamento?: string;
+  ciudad?: string;
+  perfil?: string;
+  universidad?: string;
+  perfilOtro?: string;
+  /** Formato anterior. */
   profesion?: string;
-  ambito?: string;
   source?: string;
   createdAt?: unknown;
 };
+
+const fullName = (r: Registration) => [r.nombres, r.apellidos].filter(Boolean).join(" ") || r.nombre || "";
+const profile = (r: Registration) => (r.perfil === "Fellow" && r.universidad ? `Fellow (${r.universidad})` : r.perfil === "Otro" && r.perfilOtro ? `Otro: ${r.perfilOtro}` : r.perfil || r.profesion || "");
+const place = (r: Registration) => [r.ciudad, r.departamento, r.pais].filter(Boolean).join(", ");
 
 export default function RegistrationsPage() {
   const { can } = useAuth();
@@ -46,7 +58,7 @@ export default function RegistrationsPage() {
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return (rows ?? []).filter((r) => !q || [r.email, r.telefono, r.nombre, r.pais, r.profesion].some((v) => v?.toLowerCase().includes(q)));
+    return (rows ?? []).filter((r) => !q || [r.email, r.telefono, r.documento, fullName(r), r.pais, r.ciudad, profile(r), categoryLabel(r.categoria)].some((v) => v?.toLowerCase().includes(q)));
   }, [rows, search]);
 
   function exportCsv() {
@@ -55,8 +67,8 @@ export default function RegistrationsPage() {
       return s ? new Date(s * 1000).toISOString() : "";
     };
     const csv = [
-      "nombre,correo,telefono,genero,edad,pais,profesion,ambito,origen,fecha",
-      ...filtered.map((r) => [r.nombre, r.email, r.telefono, r.genero ?? "", r.edad ?? "", r.pais ?? "", r.profesion ?? "", r.ambito ?? "", r.source ?? "", toDate(r.createdAt)].map((v) => `"${String(v).replace(/"/g, '""')}"`).join(",")),
+      "categoria,documento,nombres,apellidos,correo,telefono,pais,departamento,ciudad,perfil,universidad,perfil_otro,origen,fecha",
+      ...filtered.map((r) => [categoryLabel(r.categoria), r.documento ?? "", r.nombres ?? r.nombre ?? "", r.apellidos ?? "", r.email, r.telefono, r.pais ?? "", r.departamento ?? "", r.ciudad ?? "", r.perfil ?? r.profesion ?? "", r.universidad ?? "", r.perfilOtro ?? "", r.source ?? "", toDate(r.createdAt)].map((v) => `"${String(v).replace(/"/g, '""')}"`).join(",")),
     ].join("\n");
     const url = URL.createObjectURL(new Blob(["﻿" + csv], { type: "text/csv;charset=utf-8" }));
     const a = document.createElement("a");
@@ -81,7 +93,7 @@ export default function RegistrationsPage() {
         <div className="flex items-center gap-3">
           <div className="relative w-80">
             <Search className="absolute top-2 left-2 size-4 text-muted-foreground" />
-            <Input className="pl-8" placeholder="Buscar nombre, correo o teléfono…" value={search} onChange={(e) => setSearch(e.target.value)} />
+            <Input className="pl-8" placeholder="Buscar nombre, documento, correo o teléfono…" value={search} onChange={(e) => setSearch(e.target.value)} />
           </div>
           {rows ? <span className="text-sm text-muted-foreground">{filtered.length} de {rows.length}</span> : null}
         </div>
@@ -95,13 +107,12 @@ export default function RegistrationsPage() {
               <TableHeader>
                 <TableRow>
                   <TableHead>Nombre</TableHead>
+                  <TableHead>Documento</TableHead>
+                  <TableHead>Categoría</TableHead>
                   <TableHead>Correo</TableHead>
                   <TableHead>Teléfono</TableHead>
-                  <TableHead>Género</TableHead>
-                  <TableHead>Edad</TableHead>
-                  <TableHead>País</TableHead>
-                  <TableHead>Profesión</TableHead>
-                  <TableHead>Ámbito</TableHead>
+                  <TableHead>Ubicación</TableHead>
+                  <TableHead>Perfil</TableHead>
                   <TableHead>Fecha</TableHead>
                   <TableHead />
                 </TableRow>
@@ -109,14 +120,13 @@ export default function RegistrationsPage() {
               <TableBody>
                 {filtered.map((r) => (
                   <TableRow key={r.id}>
-                    <TableCell className="font-medium">{r.nombre}</TableCell>
+                    <TableCell className="font-medium">{fullName(r)}</TableCell>
+                    <TableCell className="font-mono text-xs">{r.documento || "—"}</TableCell>
+                    <TableCell className="max-w-48 whitespace-normal">{categoryLabel(r.categoria) || "—"}</TableCell>
                     <TableCell>{r.email}</TableCell>
                     <TableCell className="font-mono text-xs">{r.telefono}</TableCell>
-                    <TableCell>{r.genero || "—"}</TableCell>
-                    <TableCell>{r.edad ?? "—"}</TableCell>
-                    <TableCell>{r.pais || "—"}</TableCell>
-                    <TableCell>{r.profesion || "—"}</TableCell>
-                    <TableCell className="max-w-56 whitespace-normal">{r.ambito || "—"}</TableCell>
+                    <TableCell className="max-w-48 whitespace-normal">{place(r) || "—"}</TableCell>
+                    <TableCell className="max-w-48 whitespace-normal">{profile(r) || "—"}</TableCell>
                     <TableCell className="text-sm text-muted-foreground">{formatDate(r.createdAt)}</TableCell>
                     <TableCell className="text-right">
                       {can.admin ? (
@@ -125,11 +135,12 @@ export default function RegistrationsPage() {
                           variant="ghost"
                           aria-label={`Eliminar ${r.email}`}
                           onClick={async () => {
-                            if (!(await confirm({ title: `¿Eliminar a ${r.nombre}?`, description: "Se borra la inscripción. El correo y el teléfono podrán volver a inscribirse.", destructive: true, confirmLabel: "Eliminar" }))) return;
+                            if (!(await confirm({ title: `¿Eliminar a ${fullName(r)}?`, description: "Se borra la inscripción. El documento, el correo y el teléfono podrán volver a inscribirse.", destructive: true, confirmLabel: "Eliminar" }))) return;
                             try {
                               const batch = writeBatch(db);
                               batch.delete(doc(db, REGISTRATIONS_COLLECTION, r.id));
                               batch.delete(doc(db, REGISTRATION_PHONES_COLLECTION, r.telefono));
+                              if (r.documento) batch.delete(doc(db, REGISTRATION_DOCUMENTS_COLLECTION, r.documento));
                               await batch.commit();
                               setRows((prev) => prev?.filter((x) => x.id !== r.id) ?? null);
                             } catch (e) {
