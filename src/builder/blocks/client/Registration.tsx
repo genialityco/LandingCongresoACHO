@@ -18,7 +18,19 @@ export const REGISTRATION_CATEGORIES = [
 export type RegistrationCategory = (typeof REGISTRATION_CATEGORIES)[number]["value"];
 export const categoryLabel = (v?: string) => REGISTRATION_CATEGORIES.find((c) => c.value === v)?.label ?? v ?? "";
 
-export const PROFESSIONAL_PROFILES = ["Hematología", "Hematología y Oncología", "Fellow", "Medicina Interna", "Medicina General", "Otro"] as const;
+/** Pasarela ZonaPagos: pesos para residentes en Colombia, dólares para el resto. */
+export const PAYMENT_LINKS = {
+  cop: "https://zonapagos.com/t_acho/pagos.asp",
+  usd: "https://zonapagos.com/t_achobasUS/pagos.asp",
+} as const;
+
+/** Link de pago de la inscripción; los Miembros ACHO no pagan por este medio. */
+export function paymentLink(categoria?: string, pais?: string) {
+  if (categoria !== "afines" && categoria !== "no-miembro") return null;
+  return pais === "Colombia" ? { url: PAYMENT_LINKS.cop, currency: "COP" } : { url: PAYMENT_LINKS.usd, currency: "USD" };
+}
+
+export const PROFESSIONAL_PROFILES =["Hematología", "Hematología y Oncología", "Fellow", "Medicina Interna", "Medicina General", "Otro"] as const;
 
 /** Solo dígitos; quita el indicativo de Colombia para que "+57 315…" y "315…" sean el mismo número. */
 export function normalizePhone(raw: string) {
@@ -235,6 +247,7 @@ export function RegistrationForm({ texts: given, editing }: { texts: Partial<Reg
       ["Documento", normalizeDocument(v.documento)],
       ["Correo", v.email.trim().toLowerCase()],
     ];
+    const payment = paymentLink(v.categoria, clean(v.pais));
     return (
       <div className="lp-registration-status" role="status">
         <p className="lp-registration-status-title">¡Inscripción completada, {clean(v.nombres).split(" ")[0]}!</p>
@@ -247,6 +260,16 @@ export function RegistrationForm({ texts: given, editing }: { texts: Partial<Reg
             </div>
           ))}
         </dl>
+        {payment ? (
+          <>
+            <p>
+              Para finalizar, realiza el pago de tu inscripción {payment.currency === "COP" ? "en pesos colombianos" : "en dólares (USD)"}.
+            </p>
+            <a className="lp-registration-pay" href={payment.url} target="_blank" rel="noopener noreferrer">
+              Pagar inscripción
+            </a>
+          </>
+        ) : null}
         <button
           type="button"
           onClick={() => {
