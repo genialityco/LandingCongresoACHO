@@ -53,6 +53,7 @@ export type RegistrationTexts = {
   submitLabel: string;
   successMessage: string;
   duplicateMessage: string;
+  alreadyRegisteredMessage: string;
   memberMismatchMessage: string;
   memberFoundMessage: string;
   membersFullMessage: string;
@@ -63,6 +64,7 @@ export const REGISTRATION_DEFAULTS: RegistrationTexts = {
   submitLabel: "INSCRIBIRME",
   successMessage: "Tu inscripción al congreso quedó registrada correctamente.",
   duplicateMessage: "No pudimos confirmar la inscripción. Revisa tus datos. Si ya te inscribiste, puedes confirmar el registro con la organización.",
+  alreadyRegisteredMessage: "Este documento de identidad ya está inscrito en el congreso. Si necesitas confirmar tu registro, comunícate con la organización.",
   memberMismatchMessage: "El número de identificación no coincide con la categoría de registro seleccionada.",
   memberFoundMessage: "Encontramos tus datos de miembro ACHO. Revísalos antes de continuar.",
   membersFullMessage: "Se agotaron los cupos para Miembros ACHO. Puedes inscribirte en otra categoría.",
@@ -89,7 +91,24 @@ function matchPlace(list: readonly string[], raw?: string) {
   return k ? (list.find((x) => key(x) === k) ?? "") : "";
 }
 
-type MemberState = "idle" | "checking" | "found" | "missing" | "error";
+/** Estado del documento: ya inscrito, disponible (afines/no miembro) o resultado de la búsqueda de miembro. */
+type MemberState = "idle" | "checking" | "registered" | "available" | "found" | "missing" | "error";
+
+/** ¿El documento ya está inscrito? `null` si no se pudo consultar: la transacción igual rechaza duplicados. */
+async function isRegistered(documento: string): Promise<boolean | null> {
+  try {
+    const res = await fetch("/api/inscripciones/documento", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ documento }),
+      cache: "no-store",
+    });
+    if (!res.ok) return null;
+    return ((await res.json()) as { registered?: boolean }).registered === true;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Inscripción al V Congreso y IV Cumbre Iberoamericana de Hematología 2027.
@@ -136,20 +155,34 @@ export function RegistrationForm({ texts: given, editing }: { texts: Partial<Reg
 
   const set = (patch: Partial<Values>) => setV((prev) => ({ ...prev, ...patch }));
 
-  /** Consulta la base de miembros y autocompleta los campos disponibles. */
+  /**
+   * Comprueba primero que el documento no esté inscrito (todas las categorías). Si la categoría
+   * es «Miembro ACHO», consulta además la base de miembros y autocompleta los campos disponibles.
+   */
   async function checkMember(categoria: string, rawDocument: string): Promise<MemberState> {
     const documento = normalizeDocument(rawDocument);
-    if (editing || categoria !== "miembro" || !DOCUMENT_RE.test(documento)) {
+    if (editing || !categoria || !DOCUMENT_RE.test(documento)) {
       lookup.current = "";
       setMember("idle");
       return "idle";
     }
-    lookup.current = documento;
+    const key = `${categoria}:${documento}`;
+    lookup.current = key;
     setMember("checking");
+    const registered = await isRegistered(documento);
+    if (lookup.current !== key) return "idle";
+    if (registered) {
+      setMember("registered");
+      return "registered";
+    }
+    if (categoria !== "miembro") {
+      setMember("available");
+      return "available";
+    }
     try {
       const [{ db }, { doc, getDocFromServer }] = await Promise.all([import("@/lib/firebase/client"), import("firebase/firestore")]);
       const snap = await getDocFromServer(doc(db, MEMBERS_COLLECTION, documento));
-      if (lookup.current !== documento) return "idle";
+      if (lookup.current !== key) return "idle";
       if (!snap.exists()) {
         setMember("missing");
         return "missing";
@@ -173,7 +206,7 @@ export function RegistrationForm({ texts: given, editing }: { texts: Partial<Reg
       setMember("found");
       return "found";
     } catch {
-      if (lookup.current === documento) setMember("error");
+      if (lookup.current === key) setMember("error");
       return "error";
     }
   }
@@ -210,11 +243,10 @@ export function RegistrationForm({ texts: given, editing }: { texts: Partial<Reg
 
     setInvalid("");
     setState("sending");
-    if (categoria === "miembro") {
-      const result = member === "found" && lookup.current === documento ? "found" : await checkMember(categoria, documento);
-      if (result === "missing") return setState("idle");
-      if (result !== "found") return setState("error");
-    }
+    const checked = (member === "found" || member === "available") && lookup.current === `${categoria}:${documento}`;
+    const result = checked ? member : await checkMember(categoria, documento);
+    if (result === "registered" || result === "missing") return setState("idle");
+    if (categoria === "miembro" && result !== "found") return setState("error");
     try {
       const { db } = await import("@/lib/firebase/client");
       await createRegistration(db, {
@@ -346,13 +378,17 @@ export function RegistrationForm({ texts: given, editing }: { texts: Partial<Reg
             }
           },
           onBlur: (e) => void checkMember(v.categoria, e.target.value),
-          "aria-invalid": member === "missing" || undefined,
+          "aria-invalid": member === "missing" || member === "registered" || undefined,
         },
         true,
       )}
       {member === "checking" ? (
         <p className="lp-registration-note is-wide" role="status">
-          Verificando en la base de miembros ACHO…
+          {v.categoria === "miembro" ? "Verificando el documento en la base de miembros ACHO…" : "Verificando el documento…"}
+        </p>
+      ) : member === "registered" ? (
+        <p className="lp-registration-error is-wide" role="alert">
+          {texts.alreadyRegisteredMessage}
         </p>
       ) : member === "found" ? (
         <p className="lp-registration-note is-wide" role="status">

@@ -638,6 +638,7 @@ export const puckConfig: Config = {
         selectPlaceholder: text("Texto inicial de las listas"),
         submitLabel: text("Texto del botón"),
         successMessage: text("Mensaje al inscribirse"),
+        alreadyRegisteredMessage: text("Error: documento ya inscrito"),
         memberFoundMessage: text("Mensaje al encontrar al miembro ACHO"),
         memberMismatchMessage: text("Error: documento no coincide con la categoría"),
         membersFullMessage: text("Aviso: cupos de Miembros ACHO agotados"),
