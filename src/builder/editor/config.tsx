@@ -640,6 +640,7 @@ export const puckConfig: Config = {
         successMessage: text("Mensaje al inscribirse"),
         alreadyRegisteredMessage: text("Error: documento ya inscrito"),
         memberFoundMessage: text("Mensaje al encontrar al miembro ACHO"),
+        memberDebtMessage: text("Error: miembro que no está a paz y salvo"),
         memberMismatchMessage: text("Error: documento no coincide con la categoría"),
         membersFullMessage: text("Aviso: cupos de Miembros ACHO agotados"),
         duplicateMessage: text("Mensaje si Firebase rechaza la inscripción"),

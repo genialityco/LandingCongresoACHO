@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { initializeTestEnvironment, type RulesTestEnvironment } from "@firebase/rules-unit-testing";
 import { deleteDoc, doc, getDocFromServer, setDoc } from "firebase/firestore";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { createRegistration, deleteRegistration, MemberMissingError } from "@/lib/services/registrations";
+import { createRegistration, deleteRegistration, MemberDebtError, MemberMissingError } from "@/lib/services/registrations";
 import { fsOf, PROJECT_ID } from "../rules/helpers";
 
 let env: RulesTestEnvironment;
@@ -73,6 +73,18 @@ describe("sincronización de inscripciones con Firestore", () => {
     expect((await getDocFromServer(doc(publicDb, "cupos/miembros"))).data()?.count).toBe(1);
     // La misma persona con otro correo y teléfono tampoco pasa: el documento ya está usado.
     await expect(createRegistration(publicDb, { ...registration, email: "otro@example.com", telefono: "3999999999" })).rejects.toMatchObject({ code: "permission-denied" });
+  });
+
+  it("rechaza al miembro que no está a paz y salvo sin tomar cupo", async () => {
+    const admin = fsOf(env, "admin");
+    const publicDb = fsOf(env, "anon");
+    await setDoc(doc(admin, "miembrosACHO", registration.documento), { nombres: registration.nombres, pazYSalvo: false });
+
+    await expect(createRegistration(publicDb, registration)).rejects.toBeInstanceOf(MemberDebtError);
+    expect((await getDocFromServer(doc(admin, "inscritos", registration.email))).exists()).toBe(false);
+    expect((await getDocFromServer(doc(publicDb, "cupos/miembros"))).exists()).toBe(false);
+    // Puede inscribirse en otra categoría.
+    await createRegistration(publicDb, { ...registration, categoria: "no-miembro" });
   });
 
   it("borra una inscripción antigua y conserva el índice de otra persona", async () => {

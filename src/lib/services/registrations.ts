@@ -27,6 +27,11 @@ export type RegistrationValues = {
 
 export class QuotaFullError extends Error {}
 export class MemberMissingError extends Error {}
+/** El miembro existe pero no está a paz y salvo (`pazYSalvo: false`). */
+export class MemberDebtError extends Error {}
+
+/** Sin el campo (bases anteriores) se considera a paz y salvo. */
+export const memberInGoodStanding = (member: { pazYSalvo?: unknown } | undefined) => member?.pazYSalvo !== false;
 
 export async function createRegistration(db: Firestore, registration: RegistrationValues & { source: string }) {
   const { doc, runTransaction, serverTimestamp } = await import("firebase/firestore");
@@ -35,6 +40,7 @@ export async function createRegistration(db: Firestore, registration: Registrati
     if (categoria === "miembro") {
       const member = await tx.get(doc(db, MEMBERS_COLLECTION, documento));
       if (!member.exists()) throw new MemberMissingError();
+      if (!memberInGoodStanding(member.data())) throw new MemberDebtError();
       const quotaRef = doc(db, QUOTA_COLLECTION, MEMBER_QUOTA_DOC);
       const quota = (await tx.get(quotaRef)).data() as MemberQuota | undefined;
       const count = quota?.count ?? 0;

@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type FormEvent, type InputHTMLAttributes } from "react";
 import { COLOMBIA_CITIES, COUNTRIES } from "@/lib/data/places";
 import {
-  createRegistration, MemberMissingError, MEMBER_QUOTA_DOC, MEMBERS_COLLECTION, QUOTA_COLLECTION,
+  createRegistration, MemberDebtError, memberInGoodStanding, MemberMissingError, MEMBER_QUOTA_DOC, MEMBERS_COLLECTION, QUOTA_COLLECTION,
   QuotaFullError, type MemberQuota, type RegistrationValues as Values,
 } from "@/lib/services/registrations";
 
@@ -58,6 +58,7 @@ export type RegistrationTexts = {
   alreadyRegisteredMessage: string;
   memberMismatchMessage: string;
   memberFoundMessage: string;
+  memberDebtMessage: string;
   membersFullMessage: string;
 };
 
@@ -69,6 +70,7 @@ export const REGISTRATION_DEFAULTS: RegistrationTexts = {
   alreadyRegisteredMessage: "Este documento de identidad ya está inscrito en el congreso. Si necesitas confirmar tu registro, comunícate con la organización.",
   memberMismatchMessage: "El número de identificación no coincide con la categoría de registro seleccionada.",
   memberFoundMessage: "Encontramos tus datos de miembro ACHO. Revísalos antes de continuar.",
+  memberDebtMessage: "No es posible realizar tu inscripción como Miembro ACHO porque no te encuentras a paz y salvo con la Asociación. Comunícate con la Asociación al +57 311 5744479 y/o +57 315 5026643.",
   membersFullMessage: "Se agotaron los cupos para Miembros ACHO. Puedes inscribirte en otra categoría.",
 };
 
@@ -94,7 +96,7 @@ function matchPlace(list: readonly string[], raw?: string) {
 }
 
 /** Estado del documento: ya inscrito, disponible (afines/no miembro) o resultado de la búsqueda de miembro. */
-type MemberState = "idle" | "checking" | "registered" | "available" | "found" | "missing" | "error";
+type MemberState = "idle" | "checking" | "registered" | "available" | "found" | "missing" | "debt" | "error";
 
 /** ¿El documento ya está inscrito? `null` si no se pudo consultar: la transacción igual rechaza duplicados. */
 async function isRegistered(documento: string): Promise<boolean | null> {
@@ -191,6 +193,11 @@ export function RegistrationForm({ texts: given, editing }: { texts: Partial<Reg
         setMember("missing");
         return "missing";
       }
+      // Miembro que no está a paz y salvo: no puede inscribirse y no se autocompletan sus datos.
+      if (!memberInGoodStanding(snap.data())) {
+        setMember("debt");
+        return "debt";
+      }
       const m = snap.data() as Partial<Record<keyof Values, string>>;
       const pais = matchPlace(COUNTRIES, m.pais);
       const departamento = pais === "Colombia" ? matchPlace(Object.keys(COLOMBIA_CITIES), m.departamento) : "";
@@ -264,7 +271,7 @@ export function RegistrationForm({ texts: given, editing }: { texts: Partial<Reg
     setState("sending");
     const checked = (member === "found" || member === "available") && lookup.current === `${categoria}:${documento}`;
     const result = checked ? member : await checkMember(categoria, documento);
-    if (result === "registered" || result === "missing") return setState("idle");
+    if (result === "registered" || result === "missing" || result === "debt") return setState("idle");
     if (categoria === "miembro" && result !== "found") return setState("error");
     try {
       const { db } = await import("@/lib/firebase/client");
@@ -285,6 +292,10 @@ export function RegistrationForm({ texts: given, editing }: { texts: Partial<Reg
       }
       if (err instanceof MemberMissingError) {
         setMember("missing");
+        return setState("idle");
+      }
+      if (err instanceof MemberDebtError) {
+        setMember("debt");
         return setState("idle");
       }
       // Firestore usa el mismo código para duplicados y otros rechazos de reglas.
@@ -400,7 +411,7 @@ export function RegistrationForm({ texts: given, editing }: { texts: Partial<Reg
             }
           },
           onBlur: (e) => void checkMember(v.categoria, e.target.value),
-          "aria-invalid": member === "missing" || member === "registered" || undefined,
+          "aria-invalid": member === "missing" || member === "registered" || member === "debt" || undefined,
         },
         true,
       )}
@@ -415,6 +426,10 @@ export function RegistrationForm({ texts: given, editing }: { texts: Partial<Reg
       ) : member === "found" ? (
         <p className="lp-registration-note is-wide" role="status">
           {texts.memberFoundMessage}
+        </p>
+      ) : member === "debt" ? (
+        <p className="lp-registration-error is-wide" role="alert">
+          {texts.memberDebtMessage}
         </p>
       ) : member === "missing" ? (
         <p className="lp-registration-error is-wide" role="alert">

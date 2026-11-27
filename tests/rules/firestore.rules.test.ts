@@ -251,6 +251,18 @@ describe("inscritos al evento", () => {
     await assertFails(registerMember(db, "x@b.com", "3111111112", "70111222", { count: 1, limit: 50 }));
     await assertSucceeds(registerMember(db, "c@b.com", "3111111113", "80123456", { count: 1, limit: 50 }));
   });
+  it("un miembro que no está a paz y salvo no puede inscribirse como miembro", async () => {
+    await env.withSecurityRulesDisabled(async (c) => {
+      await c.firestore().doc("miembrosACHO/80999001").set({ nombres: "Carlos", pazYSalvo: false });
+      await c.firestore().doc("miembrosACHO/80999002").set({ nombres: "Ana", pazYSalvo: true });
+    });
+    const db = fsOf(env, "anon");
+    await assertFails(registerMember(db, "d@b.com", "3111111120", "80999001", { count: 1, limit: 50 }));
+    await assertSucceeds(registerMember(db, "e@b.com", "3111111121", "80999002", { count: 1, limit: 50 }));
+    // Solo el administrador marca el estado, y debe ser booleano.
+    await assertSucceeds(setDoc(doc(fsOf(env, "admin"), "miembrosACHO/90000001"), { nombres: "Real", pazYSalvo: false }));
+    await assertFails(setDoc(doc(fsOf(env, "admin"), "miembrosACHO/90000001"), { nombres: "Real", pazYSalvo: "DEBE" }));
+  });
   it("cada miembro toma un cupo y al agotarse se bloquea la categoría", async () => {
     await seedMembers("80000001", "80000002", "80000003", "80000004");
     const db = fsOf(env, "anon");

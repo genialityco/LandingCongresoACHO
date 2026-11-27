@@ -15,10 +15,15 @@ import { db } from "@/lib/firebase/client";
 import { MEMBER_QUOTA_DEFAULT, MEMBER_QUOTA_DOC, MEMBERS_COLLECTION, QUOTA_COLLECTION, REGISTRATIONS_COLLECTION, type MemberQuota } from "@/lib/services/registrations";
 
 type Field = "nombres" | "apellidos" | "email" | "telefono" | "pais" | "departamento" | "ciudad" | "perfil" | "universidad";
-type Member = { id: string } & Partial<Record<Field, string>>;
+type Member = { id: string; pazYSalvo?: boolean } & Partial<Record<Field, string>>;
+type Imported = Partial<Record<Field, string>> & { pazYSalvo?: boolean };
 
 /** Nombres de columna aceptados en el CSV (sin tildes, en minúsculas). */
-const HEADER_ALIASES: Record<string, Field | "documento"> = {
+const HEADER_ALIASES: Record<string, Field | "documento" | "pazYSalvo"> = {
+  "paz y salvo": "pazYSalvo",
+  "a paz y salvo": "pazYSalvo",
+  estado: "pazYSalvo",
+  "estado de cartera": "pazYSalvo",
   documento: "documento",
   "documento de identidad": "documento",
   "numero de documento": "documento",
@@ -120,13 +125,18 @@ export default function MembersPage() {
       if (!cols.includes("documento") || !cols.includes("nombres")) {
         throw new Error("El CSV debe tener al menos las columnas «documento» y «nombres».");
       }
-      const members = new Map<string, Partial<Record<Field, string>>>();
+      const members = new Map<string, Imported>();
       let skipped = 0;
       for (const r of data) {
-        const m: Partial<Record<Field, string>> = {};
+        const m: Imported = {};
         let documento = "";
         cols.forEach((c, i) => {
           const value = (r[i] ?? "").trim().replace(/\s+/g, " ").slice(0, 120);
+          if (c === "pazYSalvo") {
+            // Solo «DEBE» bloquea; «AL DÍA», «0» o vacío (eméritos y adherentes) quedan habilitados.
+            m.pazYSalvo = !/^debe/i.test(value);
+            return;
+          }
           if (!c || !value) return;
           if (c === "documento") documento = normalizeDocument(value);
           else if (c === "email") m.email = value.toLowerCase();
@@ -160,7 +170,7 @@ export default function MembersPage() {
     <>
       <PageHeader
         title="Miembros ACHO"
-        description="Base con la que se verifica la categoría «Miembro ACHO» del formulario de inscripción y se autocompletan sus datos. Importa un CSV con las columnas: documento, nombres, apellidos, correo, telefono, pais, departamento, ciudad, perfil (solo documento y nombres son obligatorias)."
+        description="Base con la que se verifica la categoría «Miembro ACHO» del formulario de inscripción y se autocompletan sus datos. Importa un CSV con las columnas: documento, nombres, apellidos, correo, telefono, pais, departamento, ciudad, perfil, paz y salvo (solo documento y nombres son obligatorias). En «paz y salvo», el valor «DEBE» impide la inscripción como miembro."
         actions={
           can.admin ? (
             <>
@@ -202,6 +212,7 @@ export default function MembersPage() {
                   <TableHead>Teléfono</TableHead>
                   <TableHead>Ubicación</TableHead>
                   <TableHead>Perfil</TableHead>
+                  <TableHead>Paz y salvo</TableHead>
                   <TableHead />
                 </TableRow>
               </TableHeader>
@@ -215,6 +226,7 @@ export default function MembersPage() {
                     <TableCell className="font-mono text-xs">{r.telefono || "—"}</TableCell>
                     <TableCell className="max-w-48 whitespace-normal">{[r.ciudad, r.departamento, r.pais].filter(Boolean).join(", ") || "—"}</TableCell>
                     <TableCell>{r.perfil || "—"}</TableCell>
+                    <TableCell className={r.pazYSalvo === false ? "font-medium text-destructive" : undefined}>{r.pazYSalvo === false ? "Debe" : "Sí"}</TableCell>
                     <TableCell className="text-right">
                       {can.admin ? (
                         <Button

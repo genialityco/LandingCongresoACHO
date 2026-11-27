@@ -206,7 +206,7 @@ service cloud.firestore {
     // inscritosTelefonos/{teléfono} e inscritosDocumentos/{documento}, y cada documento exige
     // que los otros existan al final del lote apuntando a él. Como nunca se permite
     // sobrescribir, un documento, correo o teléfono ya usado hace fallar el lote (ya inscrito).
-    // Categoría «miembro»: el documento de identidad debe existir en miembrosACHO.
+    // Categoría «miembro»: el documento de identidad debe existir en miembrosACHO y estar a paz y salvo.
     function shortText(t) {
       return t is string && t.size() <= 120;
     }
@@ -219,6 +219,11 @@ service cloud.firestore {
     function isDocumento(t) {
       return t is string && t.matches('^[A-Z0-9]{4,20}$');
     }
+    // Miembro registrado y a paz y salvo (sin el campo se considera a paz y salvo).
+    function memberInGoodStanding(documento) {
+      let m = /databases/$(database)/documents/miembrosACHO/$(documento);
+      return exists(m) && get(m).data.get('pazYSalvo', true) == true;
+    }
     function validRegistration(email) {
       let d = request.resource.data;
       return email.size() <= 200
@@ -230,7 +235,7 @@ service cloud.firestore {
         && d.email == email
         && d.categoria in ['miembro', 'afines', 'no-miembro']
         && isDocumento(d.documento)
-        && (d.categoria != 'miembro' || exists(/databases/$(database)/documents/miembrosACHO/$(d.documento)))
+        && (d.categoria != 'miembro' || memberInGoodStanding(d.documento))
         && reqText(d.nombres) && reqText(d.apellidos)
         && isPhone(d.telefono)
         && reqText(d.pais)
@@ -315,8 +320,9 @@ service cloud.firestore {
       allow list: if isStaff();
       allow create, update: if isAdmin() && isDocumento(documento)
         && request.resource.data.keys().hasOnly(['nombres', 'apellidos', 'email', 'telefono', 'pais',
-                                                 'departamento', 'ciudad', 'perfil', 'universidad', 'updatedAt'])
-        && reqText(request.resource.data.nombres);
+                                                 'departamento', 'ciudad', 'perfil', 'universidad', 'pazYSalvo', 'updatedAt'])
+        && reqText(request.resource.data.nombres)
+        && request.resource.data.get('pazYSalvo', true) is bool;
       allow delete: if isAdmin();
     }
 
