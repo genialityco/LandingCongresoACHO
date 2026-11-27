@@ -62,6 +62,19 @@ describe("sincronización de inscripciones con Firestore", () => {
     expect((await getDocFromServer(registrationRef)).exists()).toBe(true);
   });
 
+  it("varios envíos simultáneos de la misma persona guardan una sola inscripción y un solo cupo", async () => {
+    const admin = fsOf(env, "admin");
+    const publicDb = fsOf(env, "anon");
+    await setDoc(doc(admin, "miembrosACHO", registration.documento), { nombres: registration.nombres });
+
+    const results = await Promise.allSettled([1, 2, 3].map(() => createRegistration(publicDb, registration)));
+
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect((await getDocFromServer(doc(publicDb, "cupos/miembros"))).data()?.count).toBe(1);
+    // La misma persona con otro correo y teléfono tampoco pasa: el documento ya está usado.
+    await expect(createRegistration(publicDb, { ...registration, email: "otro@example.com", telefono: "3999999999" })).rejects.toMatchObject({ code: "permission-denied" });
+  });
+
   it("borra una inscripción antigua y conserva el índice de otra persona", async () => {
     const admin = fsOf(env, "admin");
     const { email, telefono: phone } = registration;

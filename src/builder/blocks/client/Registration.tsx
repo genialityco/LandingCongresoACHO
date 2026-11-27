@@ -8,6 +8,8 @@ import {
 } from "@/lib/services/registrations";
 
 const EMAIL_RE = /^[^\s@/]+@[^\s@/]+\.[^\s@/]{2,}$/;
+/** Nombres y apellidos: letras (con tildes), espacios, apóstrofos, guiones y puntos; al menos una letra. */
+const NAME_RE = /^(?=.*\p{L})[\p{L}\p{M} '’.-]+$/u;
 
 /** Categorías de registro. El valor se guarda en Firestore y las reglas lo validan. */
 export const REGISTRATION_CATEGORIES = [
@@ -127,6 +129,8 @@ export function RegistrationForm({ texts: given, editing }: { texts: Partial<Reg
   const [member, setMember] = useState<MemberState>("idle");
   /** Documento de la última consulta: descarta respuestas que llegan tarde. */
   const lookup = useRef("");
+  /** Envío en curso (síncrono, a diferencia de `state`). */
+  const submitting = useRef(false);
   /** Cupos de Miembro ACHO agotados: la opción se deshabilita. */
   const [membersFull, setMembersFull] = useState(false);
 
@@ -213,7 +217,20 @@ export function RegistrationForm({ texts: given, editing }: { texts: Partial<Reg
 
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    // Bloqueo síncrono: el botón deshabilitado tarda un render en aplicarse, y un doble clic o
+    // varios Enter seguidos alcanzarían a lanzar dos envíos (el segundo, rechazado por duplicado,
+    // mostraría un error encima de la inscripción exitosa).
+    if (submitting.current) return;
     if (editing || new FormData(e.currentTarget).get("_website")) return;
+    submitting.current = true;
+    try {
+      await submit();
+    } finally {
+      submitting.current = false;
+    }
+  }
+
+  async function submit() {
     const categoria = v.categoria as RegistrationCategory;
     const documento = normalizeDocument(v.documento);
     const nombres = clean(v.nombres);
@@ -232,7 +249,9 @@ export function RegistrationForm({ texts: given, editing }: { texts: Partial<Reg
     if (categoria === "miembro" && membersFull) return setInvalid(texts.membersFullMessage);
     if (!DOCUMENT_RE.test(documento)) return setInvalid("Escribe un documento de identidad válido (solo letras y números).");
     if (nombres.length < 2) return setInvalid("Escribe tus nombres.");
+    if (!NAME_RE.test(nombres)) return setInvalid("Los nombres solo pueden tener letras.");
     if (apellidos.length < 2) return setInvalid("Escribe tus apellidos.");
+    if (!NAME_RE.test(apellidos)) return setInvalid("Los apellidos solo pueden tener letras.");
     if (!EMAIL_RE.test(email) || email.length > 200) return setInvalid("Escribe un correo electrónico válido (debe incluir @).");
     if (!/^[0-9]{7,15}$/.test(telefono)) return setInvalid("Escribe un número de teléfono válido (solo números).");
     if (!pais) return setInvalid("Selecciona tu país.");
@@ -317,10 +336,13 @@ export function RegistrationForm({ texts: given, editing }: { texts: Partial<Reg
     );
   }
 
+  /** Mientras se guarda, los campos quedan bloqueados para que lo enviado sea lo que se ve. */
+  const busy = state === "sending";
+
   const select = (name: keyof Values, label: string, options: readonly (string | { value: string; label: string; disabled?: boolean })[], wide = false, onChange?: (value: string) => void) => (
     <label className={wide ? "is-wide" : undefined}>
       <span>{label}</span>
-      <select name={name} required value={v[name]} onChange={(e) => (onChange ? onChange(e.target.value) : set({ [name]: e.target.value }))}>
+      <select name={name} required disabled={busy} value={v[name]} onChange={(e) => (onChange ? onChange(e.target.value) : set({ [name]: e.target.value }))}>
         <option value="" disabled>
           {texts.selectPlaceholder}
         </option>
@@ -340,7 +362,7 @@ export function RegistrationForm({ texts: given, editing }: { texts: Partial<Reg
   const input = (name: keyof Values, label: string, props: InputHTMLAttributes<HTMLInputElement> = {}, wide = false) => (
     <label className={wide ? "is-wide" : undefined}>
       <span>{label}</span>
-      <input type="text" name={name} required maxLength={120} value={v[name]} onChange={(e) => set({ [name]: e.target.value })} {...props} />
+      <input type="text" name={name} required disabled={busy} maxLength={120} value={v[name]} onChange={(e) => set({ [name]: e.target.value })} {...props} />
     </label>
   );
 
@@ -410,9 +432,10 @@ export function RegistrationForm({ texts: given, editing }: { texts: Partial<Reg
         type: "tel",
         autoComplete: "tel",
         inputMode: "numeric",
-        maxLength: 15,
+        // Holgado para que al pegar «+57 315 123 4567» no se corte el último dígito; se guardan solo los números.
+        maxLength: 25,
         placeholder: "Número de teléfono",
-        onChange: (e) => set({ telefono: e.target.value.replace(/\D/g, "") }),
+        onChange: (e) => set({ telefono: e.target.value.replace(/\D/g, "").slice(0, 15) }),
       })}
       {select("pais", "País", countries, true, (pais) => set({ pais, departamento: "", ciudad: "" }))}
       {v.pais === "Colombia" ? (
@@ -420,7 +443,7 @@ export function RegistrationForm({ texts: given, editing }: { texts: Partial<Reg
           {select("departamento", "Departamento", Object.keys(COLOMBIA_CITIES), false, (departamento) => set({ departamento, ciudad: "" }))}
           <label>
             <span>Ciudad</span>
-            <select name="ciudad" required value={v.ciudad} disabled={!v.departamento} onChange={(e) => set({ ciudad: e.target.value })}>
+            <select name="ciudad" required value={v.ciudad} disabled={!v.departamento || busy}onChange={(e) => set({ ciudad: e.target.value })}>
               <option value="" disabled>
                 {v.departamento ? texts.selectPlaceholder : "Primero elige el departamento"}
               </option>
