@@ -10,6 +10,12 @@ import {
 const EMAIL_RE = /^[^\s@/]+@[^\s@/]+\.[^\s@/]{2,}$/;
 /** Nombres y apellidos: letras (con tildes), espacios, apóstrofos, guiones y puntos; al menos una letra. */
 const NAME_RE = /^(?=.*\p{L})[\p{L}\p{M} '’.-]+$/u;
+/** Mientras se escribe: quita de nombres y apellidos los números y símbolos que NAME_RE no admite. */
+const onlyNameChars = (s: string) => s.replace(/[^\p{L}\p{M} '’.-]/gu, "");
+
+/** Afines y No Miembros: el documento es solo numérico. Los Miembros ACHO conservan el alfanumérico de su base. */
+export const numericDocument = (categoria?: string) => categoria === "afines" || categoria === "no-miembro";
+const onlyDigits = (s: string) => s.replace(/\D/g, "");
 
 /** Categorías de registro. El valor se guarda en Firestore y las reglas lo validan. */
 export const REGISTRATION_CATEGORIES = [
@@ -254,6 +260,7 @@ export function RegistrationForm({ texts: given, editing }: { texts: Partial<Reg
 
     if (!REGISTRATION_CATEGORIES.some((c) => c.value === categoria)) return setInvalid("Selecciona la categoría de registro.");
     if (categoria === "miembro" && membersFull) return setInvalid(texts.membersFullMessage);
+    if (numericDocument(categoria) && !/^[0-9]+$/.test(documento)) return setInvalid("El documento de identidad solo puede tener números.");
     if (!DOCUMENT_RE.test(documento)) return setInvalid("Escribe un documento de identidad válido (solo letras y números).");
     if (nombres.length < 2) return setInvalid("Escribe tus nombres.");
     if (!NAME_RE.test(nombres)) return setInvalid("Los nombres solo pueden tener letras.");
@@ -387,8 +394,9 @@ export function RegistrationForm({ texts: given, editing }: { texts: Partial<Reg
         REGISTRATION_CATEGORIES.map((c) => (c.value === "miembro" && membersFull ? { ...c, label: `${c.label} — cupos agotados`, disabled: true } : c)),
         true,
         (categoria) => {
-          set({ categoria });
-          void checkMember(categoria, v.documento);
+          const documento = numericDocument(categoria) ? onlyDigits(v.documento) : v.documento;
+          set({ categoria, documento });
+          void checkMember(categoria, documento);
         },
       )}
       {membersFull ? (
@@ -403,8 +411,10 @@ export function RegistrationForm({ texts: given, editing }: { texts: Partial<Reg
           maxLength: 30,
           autoComplete: "off",
           placeholder: "Número de documento",
+          inputMode: numericDocument(v.categoria) ? "numeric" : "text",
           onChange: (e) => {
-            set({ documento: e.target.value });
+            // Afines y No Miembros: solo números (al pegar «1.020.304-5» quedan los dígitos).
+            set({ documento: numericDocument(v.categoria) ? onlyDigits(e.target.value) : e.target.value });
             if (member !== "idle") {
               lookup.current = "";
               setMember("idle");
@@ -440,8 +450,8 @@ export function RegistrationForm({ texts: given, editing }: { texts: Partial<Reg
           No se pudo verificar la membresía. Inténtalo de nuevo.
         </p>
       ) : null}
-      {input("nombres", "Nombres", { autoComplete: "given-name", placeholder: "Nombres" })}
-      {input("apellidos", "Apellidos", { autoComplete: "family-name", placeholder: "Apellidos" })}
+      {input("nombres", "Nombres", { autoComplete: "given-name", placeholder: "Nombres", onChange: (e) => set({ nombres: onlyNameChars(e.target.value) }) })}
+      {input("apellidos", "Apellidos", { autoComplete: "family-name", placeholder: "Apellidos", onChange: (e) => set({ apellidos: onlyNameChars(e.target.value) }) })}
       {input("email", "Correo electrónico", { type: "email", autoComplete: "email", maxLength: 200, placeholder: "ejemplo@ejemplo.com" })}
       {input("telefono", "Teléfono", {
         type: "tel",
