@@ -235,6 +235,8 @@ service cloud.firestore {
         && d.email == email
         && d.categoria in ['miembro', 'afines', 'no-miembro']
         && isDocumento(d.documento)
+        // Afines y No Miembros: documento solo numérico.
+        && (d.categoria == 'miembro' || d.documento.matches('^[0-9]{4,20}$'))
         && (d.categoria != 'miembro' || memberInGoodStanding(d.documento))
         && reqText(d.nombres) && reqText(d.apellidos)
         && isPhone(d.telefono)

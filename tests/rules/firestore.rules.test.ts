@@ -232,6 +232,12 @@ describe("inscritos al evento", () => {
     await assertFails(register(db, "a@b.com", "3111111111", "12345678", {}, { phoneEmail: "otro@b.com" }));
     await assertFails(register(db, "a@b.com", "3111111111", "12345678", {}, { docEmail: "otro@b.com" }));
   });
+  it("Afines y No Miembros exigen documento solo numérico", async () => {
+    const db = fsOf(env, "anon");
+    await assertFails(register(db, "s1@b.com", "3111111130", "SSSSSSS"));
+    await assertFails(register(db, "s2@b.com", "3111111131", "AB123456", { categoria: "afines" }));
+    await assertSucceeds(register(db, "s3@b.com", "3111111132", "1234567", { categoria: "afines" }));
+  });
   /** Inscripción de miembro: el mismo lote toma un cupo (count + 1, ultimo = correo). */
   function registerMember(db: Firestore, email: string, telefono: string, documento: string, quota: { count: number; limit: number; ultimo?: string } | null) {
     const batch = writeBatch(db);
@@ -297,7 +303,7 @@ describe("inscritos al evento", () => {
     await assertFails(register(db, "a@b.com", "3111111111", "12345678", { perfil: "Fellow" }));
     await assertFails(register(db, "a@b.com", "3111111111", "12345678", { perfil: "Otro" }));
     await assertSucceeds(register(db, "a@b.com", "3111111111", "12345678", { pais: "Perú", departamento: "", ciudad: "", perfil: "Fellow", universidad: "Universidad Nacional" }));
-    await assertSucceeds(register(db, "b@b.com", "3111111119", "AB123456", { perfil: "Otro", perfilOtro: "Bacteriología" }));
+    await assertSucceeds(register(db, "b@b.com", "3111111119", "87654321", { perfil: "Otro", perfilOtro: "Bacteriología" }));
   });
   it("solo el staff lee y solo admin elimina", async () => {
     await register(fsOf(env, "anon"), "x@y.com", "3222222222", "55555555");

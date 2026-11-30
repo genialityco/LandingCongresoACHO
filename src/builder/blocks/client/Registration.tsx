@@ -13,8 +13,11 @@ const NAME_RE = /^(?=.*\p{L})[\p{L}\p{M} '’.-]+$/u;
 /** Mientras se escribe: quita de nombres y apellidos los números y símbolos que NAME_RE no admite. */
 const onlyNameChars = (s: string) => s.replace(/[^\p{L}\p{M} '’.-]/gu, "");
 
-/** Afines y No Miembros: el documento es solo numérico. Los Miembros ACHO conservan el alfanumérico de su base. */
-export const numericDocument = (categoria?: string) => categoria === "afines" || categoria === "no-miembro";
+/**
+ * El documento es solo numérico (también antes de elegir categoría), como el teléfono.
+ * Solo los Miembros ACHO conservan el alfanumérico de su base.
+ */
+export const numericDocument = (categoria?: string) => categoria !== "miembro";
 const onlyDigits = (s: string) => s.replace(/\D/g, "");
 
 /** Categorías de registro. El valor se guarda en Firestore y las reglas lo validan. */
