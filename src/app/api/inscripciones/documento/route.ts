@@ -2,8 +2,6 @@ import { NextResponse } from "next/server";
 import { adminDb } from "@/lib/firebase/admin";
 import { REGISTRATION_DOCUMENTS_COLLECTION } from "@/lib/services/registrations";
 
-export const dynamic = "force-dynamic";
-
 /**
  * Indica si un documento de identidad ya está inscrito. Las reglas no dejan leer
  * `inscritosDocumentos` al público (cada registro guarda el correo), así que se consulta
