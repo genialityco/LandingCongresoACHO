@@ -78,6 +78,7 @@ async function Content({ searchParams }: Props) {
               <tr>
                 <th className="px-4 py-3 font-medium">#</th>
                 <th className="px-4 py-3 font-medium">Nombre</th>
+                <th className="px-4 py-3 font-medium">Documento</th>
                 <th className="px-4 py-3 font-medium">Categoría</th>
                 <th className="px-4 py-3 font-medium">Perfil</th>
                 <th className="px-4 py-3 font-medium">Ciudad / País</th>
@@ -88,6 +89,7 @@ async function Content({ searchParams }: Props) {
                 <tr key={r.id} className="border-t">
                   <td className="px-4 py-2.5 tabular-nums text-muted-foreground">{i + 1}</td>
                   <td className="px-4 py-2.5 font-medium">{r.nombre || "—"}</td>
+                  <td className="px-4 py-2.5 font-mono text-xs tabular-nums">{r.documento || "—"}</td>
                   <td className="px-4 py-2.5">{categoryLabel(r.categoria) || "—"}</td>
                   <td className="px-4 py-2.5">{r.perfil || "—"}</td>
                   <td className="px-4 py-2.5">{r.lugar || "—"}</td>

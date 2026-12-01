@@ -6,10 +6,10 @@ import { REGISTRATION_CATEGORIES, REGISTRATIONS_COLLECTION } from "@/lib/service
 /**
  * Datos públicos de los inscritos. Las reglas no dejan leer `inscritos` al público (guarda
  * correo, teléfono y documento), así que se lee con Admin SDK y solo se exponen
- * nombre, categoría, perfil y lugar. Se cachea un minuto para no leer toda la
+ * nombre, documento, categoría, perfil y lugar (nunca correo ni teléfono). Se cachea un minuto para no leer toda la
  * colección en cada visita. Lo usan la página /inscritos y su descarga en Excel.
  */
-export type PublicRegistration = { id: string; nombre: string; categoria: string; perfil: string; lugar: string; createdAt: number };
+export type PublicRegistration = { id: string; nombre: string; documento: string; categoria: string; perfil: string; lugar: string; createdAt: number };
 
 export async function loadPublicRegistrations(): Promise<PublicRegistration[] | null> {
   "use cache";
@@ -24,6 +24,7 @@ export async function loadPublicRegistrations(): Promise<PublicRegistration[] | 
         return {
           id: String(i),
           nombre: [r.nombres, r.apellidos].filter(Boolean).join(" ") || r.nombre || "",
+          documento: typeof r.documento === "string" ? r.documento : "",
           categoria: typeof r.categoria === "string" ? r.categoria : "",
           perfil: String(perfil),
           lugar: [r.ciudad, r.pais].filter(Boolean).join(", "),

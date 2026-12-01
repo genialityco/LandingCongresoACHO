@@ -5,7 +5,7 @@ import { buildXlsx } from "@/lib/utils/xlsx";
 
 /**
  * Descarga en Excel del listado público de inscritos (mismos campos que la página,
- * nunca datos de contacto). Respeta el filtro `?categoria=`.
+ * incluido el documento; nunca correo ni teléfono). Respeta el filtro `?categoria=`.
  */
 export async function GET(request: NextRequest) {
   const selected = parseCategory(request.nextUrl.searchParams.get("categoria"));
@@ -15,9 +15,9 @@ export async function GET(request: NextRequest) {
   const filtered = selected ? rows.filter((r) => r.categoria === selected) : rows;
   const file = buildXlsx({
     name: "Inscritos",
-    header: ["#", "Nombre", "Categoría", "Perfil", "Ciudad / País"],
-    rows: filtered.map((r, i) => [i + 1, r.nombre, categoryLabel(r.categoria), r.perfil, r.lugar]),
-    widths: [6, 36, 48, 32, 30],
+    header: ["#", "Nombre", "Documento", "Categoría", "Perfil", "Ciudad / País"],
+    rows: filtered.map((r, i) => [i + 1, r.nombre, r.documento, categoryLabel(r.categoria), r.perfil, r.lugar]),
+    widths: [6, 36, 18, 48, 32, 30],
   });
 
   const date = new Date().toISOString().slice(0, 10);
