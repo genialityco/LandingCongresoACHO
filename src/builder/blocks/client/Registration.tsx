@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type FormEvent, type InputHTMLAttributes } from "react";
 import { COLOMBIA_CITIES, COUNTRIES } from "@/lib/data/places";
 import {
-  createRegistration, MemberDebtError, memberInGoodStanding, MemberMissingError, MEMBER_QUOTA_DOC, MEMBERS_COLLECTION, QUOTA_COLLECTION,
+  categoryLabel, createRegistration, REGISTRATION_CATEGORIES, type RegistrationCategory, MemberDebtError, memberInGoodStanding, MemberMissingError, MEMBER_QUOTA_DOC, MEMBERS_COLLECTION, QUOTA_COLLECTION,
   QuotaFullError, type MemberQuota, type RegistrationValues as Values,
 } from "@/lib/services/registrations";
 
@@ -20,14 +20,8 @@ const onlyNameChars = (s: string) => s.replace(/[^\p{L}\p{M} '’.-]/gu, "");
 export const numericDocument = (categoria?: string) => categoria !== "miembro";
 const onlyDigits = (s: string) => s.replace(/\D/g, "");
 
-/** Categorías de registro. El valor se guarda en Firestore y las reglas lo validan. */
-export const REGISTRATION_CATEGORIES = [
-  { value: "miembro", label: "Miembro ACHO (Emérito, Número o Adherente a paz y salvo)" },
-  { value: "afines", label: "Enfermeros, Estudiantes de Medicina y otras afines" },
-  { value: "no-miembro", label: "No Miembros ACHO" },
-] as const;
-export type RegistrationCategory = (typeof REGISTRATION_CATEGORIES)[number]["value"];
-export const categoryLabel = (v?: string) => REGISTRATION_CATEGORIES.find((c) => c.value === v)?.label ?? v ?? "";
+// Reexportadas para el código que ya las importaba desde aquí.
+export { categoryLabel, REGISTRATION_CATEGORIES, type RegistrationCategory };
 
 /** Pasarela ZonaPagos: pesos para residentes en Colombia, dólares para el resto. */
 export const PAYMENT_LINKS = {

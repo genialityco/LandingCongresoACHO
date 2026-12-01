@@ -10,6 +10,15 @@ export const MEMBER_QUOTA_DOC = "miembros";
 export const MEMBER_QUOTA_DEFAULT = 50;
 export type MemberQuota = { count: number; limit: number; ultimo?: string };
 
+/** Categorías de registro. El valor se guarda en Firestore y las reglas lo validan. */
+export const REGISTRATION_CATEGORIES = [
+  { value: "miembro", label: "Miembro ACHO (Emérito, Número o Adherente a paz y salvo)" },
+  { value: "afines", label: "Enfermeros, Estudiantes de Medicina y otras afines" },
+  { value: "no-miembro", label: "No Miembros ACHO" },
+] as const;
+export type RegistrationCategory = (typeof REGISTRATION_CATEGORIES)[number]["value"];
+export const categoryLabel = (v?: string) => REGISTRATION_CATEGORIES.find((c) => c.value === v)?.label ?? v ?? "";
+
 export type RegistrationValues = {
   categoria: string;
   documento: string;
