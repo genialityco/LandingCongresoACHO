@@ -1,54 +1,20 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { cacheLife, cacheTag } from "next/cache";
+import { Download } from "lucide-react";
 import { Suspense } from "react";
-import { adminDb } from "@/lib/firebase/admin";
-import { categoryLabel, REGISTRATION_CATEGORIES, REGISTRATIONS_COLLECTION } from "@/lib/services/registrations";
+import { categoryLabel, REGISTRATION_CATEGORIES } from "@/lib/services/registrations";
+import { loadPublicRegistrations, parseCategory } from "@/lib/services/public-registrations";
 
-/**
- * Listado público de inscritos. Las reglas no dejan leer `inscritos` al público (guarda
- * correo, teléfono y documento), así que se lee con Admin SDK y solo se exponen
- * nombre, categoría, perfil y lugar. Se cachea un minuto para no leer toda la
- * colección en cada visita.
- */
+/** Listado público de inscritos (ver `loadPublicRegistrations` para qué datos se exponen). */
 export const metadata: Metadata = {
   title: "Inscritos",
   robots: { index: false, follow: false },
 };
 
-type PublicRegistration = { id: string; nombre: string; categoria: string; perfil: string; lugar: string; createdAt: number };
-
-async function loadPublicRegistrations(): Promise<PublicRegistration[] | null> {
-  "use cache";
-  cacheTag("public-registrations");
-  cacheLife({ stale: 30, revalidate: 60, expire: 3600 });
-  try {
-    const snap = await adminDb.collection(REGISTRATIONS_COLLECTION).get();
-    return snap.docs
-      .map((d, i) => {
-        const r = d.data();
-        const perfil = r.perfil === "Fellow" && r.universidad ? `Fellow (${r.universidad})` : r.perfil === "Otro" && r.perfilOtro ? r.perfilOtro : r.perfil || r.profesion || "";
-        return {
-          id: String(i),
-          nombre: [r.nombres, r.apellidos].filter(Boolean).join(" ") || r.nombre || "",
-          categoria: typeof r.categoria === "string" ? r.categoria : "",
-          perfil: String(perfil),
-          lugar: [r.ciudad, r.pais].filter(Boolean).join(", "),
-          createdAt: typeof r.createdAt?.toMillis === "function" ? r.createdAt.toMillis() : 0,
-        };
-      })
-      .sort((a, b) => a.nombre.localeCompare(b.nombre, "es", { sensitivity: "base" }));
-  } catch (error) {
-    console.error("[inscritos] No se pudo leer la lista pública", error);
-    return null;
-  }
-}
-
 type Props = { searchParams: Promise<{ categoria?: string | string[] }> };
 
 async function Content({ searchParams }: Props) {
-  const raw = (await searchParams).categoria;
-  const selected = REGISTRATION_CATEGORIES.some((c) => c.value === raw) ? (raw as string) : "";
+  const selected = parseCategory((await searchParams).categoria);
   const rows = await loadPublicRegistrations();
 
   if (!rows) {
@@ -87,10 +53,21 @@ async function Content({ searchParams }: Props) {
         })}
       </nav>
 
-      <p className="mb-3 text-sm text-muted-foreground">
-        Mostrando <strong className="text-foreground">{filtered.length}</strong> {filtered.length === 1 ? "inscrito" : "inscritos"}
-        {selected ? <> en «{categoryLabel(selected)}»</> : null}
-      </p>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+        <p className="text-sm text-muted-foreground">
+          Mostrando <strong className="text-foreground">{filtered.length}</strong> {filtered.length === 1 ? "inscrito" : "inscritos"}
+          {selected ? <> en «{categoryLabel(selected)}»</> : null}
+        </p>
+        {filtered.length > 0 ? (
+          <a
+            href={selected ? `/inscritos/excel?categoria=${selected}` : "/inscritos/excel"}
+            download
+            className="inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-sm font-medium transition-colors hover:bg-muted"
+          >
+            <Download className="size-4" aria-hidden /> Descargar Excel
+          </a>
+        ) : null}
+      </div>
 
       {filtered.length === 0 ? (
         <p className="rounded-lg border p-6 text-center text-muted-foreground">No hay inscritos en esta categoría.</p>
