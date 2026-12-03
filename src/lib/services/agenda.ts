@@ -8,9 +8,11 @@ import { cacheLife, cacheTag } from "next/cache";
  * horaria del evento, así el cliente no depende de la zona horaria del visitante.
  */
 const API_URL = (process.env.AGENDA_API_URL || "https://achoapi.geniality.com.co").replace(/\/+$/, "");
-const EVENT_ID = process.env.AGENDA_EVENT_ID || "6b117fe2c742b5bf269d8226";
+/** Evento por defecto; el bloque Agenda puede indicar otro. */
+export const DEFAULT_AGENDA_EVENT_ID = process.env.AGENDA_EVENT_ID || "6b117fe2c742b5bf269d8226";
 export const EVENT_TIME_ZONE = "America/Bogota";
 export const AGENDA_TAG = "event-agenda";
+const OBJECT_ID = /^[a-f0-9]{24}$/i;
 
 export type AgendaSpeaker = { id: string; name: string; image: string; location: string };
 
@@ -89,14 +91,15 @@ function sortSessions(list: AgendaSession[]) {
   return list.sort((a, b) => a.start - b.start || a.end - b.end);
 }
 
-/** Devuelve la agenda agrupada por día, o null si el backend no responde. */
-export async function loadAgenda(): Promise<Agenda | null> {
+/** Devuelve la agenda agrupada por día, o null si el id no es válido o el backend no responde. */
+export async function loadAgenda(eventId: string = DEFAULT_AGENDA_EVENT_ID): Promise<Agenda | null> {
   "use cache";
   cacheTag(AGENDA_TAG);
+  if (!OBJECT_ID.test(eventId)) return null;
   cacheLife({ stale: 30, revalidate: 30, expire: 3600 });
   let json: { data?: { items?: RawAgenda[] } };
   try {
-    const res = await fetch(`${API_URL}/agendas/search?eventId=${encodeURIComponent(EVENT_ID)}&limit=1`, { headers: { accept: "application/json" } });
+    const res = await fetch(`${API_URL}/agendas/search?eventId=${encodeURIComponent(eventId)}&limit=1`, { headers: { accept: "application/json" } });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     json = await res.json();
   } catch (error) {

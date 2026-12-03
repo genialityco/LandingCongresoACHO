@@ -4,6 +4,7 @@ import { Icon } from "../icons";
 import { anchorDecls, cssValue, MEDIA, responsiveCss, rule } from "../styles/css";
 import type { Background } from "../styles/types";
 import { CarouselClient } from "./client/Carousel";
+import { AgendaClient } from "./client/Agenda";
 import { CountdownClient } from "./client/Countdown";
 import { FormClient, type FormFieldDef } from "./client/Form";
 import { GalleryClient } from "./client/Gallery";
@@ -555,6 +556,36 @@ export function CountdownBlock(p: CountdownProps) {
         showSeconds={p.showSeconds !== false}
         finishedText={p.finishedText ?? ""}
       />
+    </div>
+  );
+}
+
+// ---------- Agenda del evento (datos en vivo del backend de GEN) ----------
+export type AgendaProps = BlockProps<{
+  /** Id del evento en GEN (vacío = el del congreso). */
+  eventId: string;
+  showRoomFilter: boolean;
+  note: string;
+  emptyText: string;
+  colors?: { active?: string; activeText?: string; card?: string; time?: string; live?: string };
+}>;
+
+export function AgendaBlock(p: AgendaProps) {
+  const s = getBlockStyle(p);
+  const c = p.colors ?? {};
+  const css =
+    s.css +
+    rule(s.selector, {
+      "--lp-agenda-active": c.active,
+      "--lp-agenda-active-text": c.activeText,
+      "--lp-agenda-card": c.card,
+      "--lp-agenda-time": c.time,
+      "--lp-agenda-live": c.live,
+    });
+  return (
+    <div ref={rootRef(p)} className={`lp-agenda ${s.className}`} {...s.attrs}>
+      <StyleTag css={css} />
+      <AgendaClient eventId={(p.eventId ?? "").trim()} showRoomFilter={p.showRoomFilter !== false} note={p.note ?? ""} emptyText={p.emptyText ?? ""} />
     </div>
   );
 }

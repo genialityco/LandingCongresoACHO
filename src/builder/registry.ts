@@ -1,6 +1,6 @@
 import type { ComponentType } from "react";
 import type { BlockType } from "./schema";
-import { CardsBlock, CarouselBlock, CtaBlock, FaqBlock, FormBlock, GalleryBlock, HeroBlock, OverlayContainerBlock, OverlayLayerBlock, PromoBannerBlock, RegistrationBlock, StatsBlock, CountdownBlock, TestimonialsBlock } from "./blocks/advanced";
+import { CardsBlock, CarouselBlock, CtaBlock, FaqBlock, FormBlock, GalleryBlock, HeroBlock, OverlayContainerBlock, OverlayLayerBlock, PromoBannerBlock, RegistrationBlock, StatsBlock, CountdownBlock, TestimonialsBlock, AgendaBlock } from "./blocks/advanced";
 import { ButtonBlock, HeadingBlock, IconBlock, ImageBlock, LinkBlock, ListBlock, ParagraphBlock, RichTextBlock, SubtitleBlock, VideoBlock } from "./blocks/content";
 import { ColumnBlock, ContainerBlock, DividerBlock, GridBlock, RowBlock, SectionBlock, SpacerBlock } from "./blocks/structure";
 
@@ -41,6 +41,7 @@ export const REGISTRY: Record<Exclude<BlockType, "SharedBlock">, ComponentType<a
   FAQ: FaqBlock,
   PromoBanner: PromoBannerBlock,
   Countdown: CountdownBlock,
+  Agenda: AgendaBlock,
   OverlayContainer: OverlayContainerBlock,
   OverlayLayer: OverlayLayerBlock,
 };

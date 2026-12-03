@@ -44,6 +44,7 @@ export const BLOCKS = {
   FAQ: { label: "FAQ", category: "avanzados" },
   PromoBanner: { label: "Banner promocional", category: "avanzados" },
   Countdown: { label: "Contador", category: "avanzados" },
+  Agenda: { label: "Agenda del evento", category: "avanzados" },
   OverlayContainer: { label: "Contenedor con superposición", category: "avanzados", slots: ["layers"] },
   OverlayLayer: { label: "Capa superpuesta", category: "avanzados", slots: ["content"] },
   SharedBlock: { label: "Bloque compartido", category: "avanzados" },

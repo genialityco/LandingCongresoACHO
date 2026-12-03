@@ -188,7 +188,7 @@ export const puckConfig: Config = {
     contenido: { title: "Contenido", components: ["Heading", "Subtitle", "Paragraph", "RichText", "Image", "Video", "Button", "Icon", "List", "Link"] },
     avanzados: {
       title: "Avanzados",
-      components: ["HeroImage", "HeroVideo", "Carousel", "Gallery", "Cards", "Testimonials", "Stats", "Form", "Registration", "CTA", "FAQ", "PromoBanner", "Countdown", "OverlayContainer", "OverlayLayer", "SharedBlock"],
+      components: ["HeroImage", "HeroVideo", "Carousel", "Gallery", "Cards", "Testimonials", "Stats", "Form", "Registration", "CTA", "FAQ", "PromoBanner", "Countdown", "Agenda", "OverlayContainer", "OverlayLayer", "SharedBlock"],
     },
   },
   root: {
@@ -733,6 +733,36 @@ export const puckConfig: Config = {
         labelColor: "",
         boxColor: "",
         layout: {},
+        appearance: {},
+      },
+    }),
+    Agenda: block("Agenda", {
+      fields: {
+        eventId: text("ID del evento en GEN (vacío = congreso)"),
+        showRoomFilter: toggle("Mostrar filtro por salón"),
+        note: text("Nota superior (vacío = ocultar)"),
+        emptyText: text("Texto si aún no hay agenda"),
+        colors: {
+          type: "object",
+          label: "Colores (vacío = del tema)",
+          objectFields: {
+            active: colorText("Día / salón seleccionado"),
+            activeText: colorText("Texto del día seleccionado"),
+            card: colorText("Fondo de las sesiones"),
+            time: colorText("Horas"),
+            live: colorText("Sesión en curso"),
+          },
+        },
+        layout: layoutField(["size", "spacing", "align", "visibility"]),
+        appearance: appearanceField(["animation", "advanced"]),
+      },
+      defaultProps: {
+        eventId: "",
+        showRoomFilter: true,
+        note: "Horarios en hora de Colombia (GMT-5). La agenda puede cambiar.",
+        emptyText: "La agenda se publicará muy pronto.",
+        colors: {},
+        layout: { desktop: { maxWidth: "1200px", align: "center" } },
         appearance: {},
       },
     }),
