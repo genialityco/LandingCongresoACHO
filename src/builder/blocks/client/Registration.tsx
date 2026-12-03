@@ -29,6 +29,12 @@ export const PAYMENT_LINKS = {
   usd: "https://zonapagos.com/t_achobasUS/pagos.asp",
 } as const;
 
+/** Valor de la inscripción para quienes no son Miembros ACHO. */
+export const REGISTRATION_FEES: Partial<Record<string, string>> = {
+  "no-miembro": "USD $150 / $571.200 pesos m/cte",
+  afines: "USD $50 / $190.400 pesos m/cte",
+};
+
 /** Link de pago de la inscripción; los Miembros ACHO no pagan por este medio. */
 export function paymentLink(categoria?: string, pais?: string) {
   if (categoria !== "afines" && categoria !== "no-miembro") return null;
@@ -388,7 +394,11 @@ export function RegistrationForm({ texts: given, editing }: { texts: Partial<Reg
       {select(
         "categoria",
         "Categoría de registro",
-        REGISTRATION_CATEGORIES.map((c) => (c.value === "miembro" && membersFull ? { ...c, label: `${c.label} — cupos agotados`, disabled: true } : c)),
+        REGISTRATION_CATEGORIES.map((c) =>
+          c.value === "miembro" && membersFull
+            ? { ...c, label: `${c.label} — cupos agotados`, disabled: true }
+            : REGISTRATION_FEES[c.value] ? { ...c, label: `${c.label} — ${REGISTRATION_FEES[c.value]}` } : c,
+        ),
         true,
         (categoria) => {
           const documento = numericDocument(categoria) ? onlyDigits(v.documento) : v.documento;
@@ -396,6 +406,11 @@ export function RegistrationForm({ texts: given, editing }: { texts: Partial<Reg
           void checkMember(categoria, documento);
         },
       )}
+      {REGISTRATION_FEES[v.categoria] ? (
+        <p className="lp-registration-note is-wide" role="status">
+          Valor de la inscripción: {REGISTRATION_FEES[v.categoria]}. Al finalizar el registro encontrarás el enlace de pago.
+        </p>
+      ) : null}
       {membersFull ? (
         <p className="lp-registration-note is-wide" role="status">
           {texts.membersFullMessage}
