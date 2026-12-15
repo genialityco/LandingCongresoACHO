@@ -14,7 +14,7 @@ function todayKey() {
 
 function matchesRoom(s: AgendaSession, room: string) {
   // Las sesiones sin salón son generales (acreditación, receso…): se ven con cualquier filtro.
-  return !room || !s.room || s.room === room || s.subSessions.some((c) => c.room === room);
+  return !room || !s.rooms.length || s.rooms.includes(room) || s.subSessions.some((c) => c.rooms.includes(room));
 }
 
 function Time({ s }: { s: AgendaSession }) {
@@ -61,7 +61,7 @@ export function AgendaClient({ eventId, showRoomFilter, note, emptyText }: Agend
   const [agenda, setAgenda] = useState<Agenda | null>(null);
   const [failed, setFailed] = useState(false);
   const [dayKey, setDayKey] = useState("");
-  const [room, setRoom] = useState(ALL);
+  const [selectedRoom, setRoom] = useState(ALL);
   const [now, setNow] = useState<number | null>(null);
 
   useEffect(() => {
@@ -92,10 +92,13 @@ export function AgendaClient({ eventId, showRoomFilter, note, emptyText }: Agend
   if (failed) return <p className="lp-agenda-empty">No fue posible cargar la agenda. Intenta de nuevo en unos minutos.</p>;
   if (!agenda) return <p className="lp-agenda-loading" aria-busy="true">Cargando agenda…</p>;
 
-  const { days, rooms } = agenda;
+  const { days } = agenda;
   const day = days.find((d) => d.key === dayKey) ?? days[0];
   if (!day) return <p className="lp-agenda-empty">{emptyText || "La agenda se publicará muy pronto."}</p>;
 
+  // Cada día tiene sus salones: si el elegido no existe en este día se muestran todos.
+  const { rooms } = day;
+  const room = rooms.includes(selectedRoom) ? selectedRoom : ALL;
   const sessions = day.sessions.filter((s) => matchesRoom(s, room));
   const live = (s: AgendaSession) => now !== null && now >= s.start && now < s.end;
 
@@ -134,7 +137,7 @@ export function AgendaClient({ eventId, showRoomFilter, note, emptyText }: Agend
         ) : (
           <ol className="lp-agenda-list">
             {sessions.map((s) => {
-              const subs = room ? s.subSessions.filter((c) => !c.room || c.room === room) : s.subSessions;
+              const subs = room ? s.subSessions.filter((c) => !c.rooms.length || c.rooms.includes(room)) : s.subSessions;
               return (
                 <li key={s.id} className={`lp-agenda-item${live(s) ? " is-live" : ""}`}>
                   <div className="lp-agenda-when">
