@@ -16,10 +16,9 @@ const OBJECT_ID = /^[a-f0-9]{24}$/i;
 
 type VisibleRoom = { match: RegExp; label: string };
 
-const CONGRESO_Y_CUMBRE: VisibleRoom[] = [
-  { match: /\bsal[oó]n 1\b/i, label: "Salón 1 - Congreso Nacional" },
-  { match: /\bsal[oó]n 2\b/i, label: "Salón 2 - Cumbre" },
-];
+const SALON_1: VisibleRoom = { match: /\bsal[oó]n 1\b/i, label: "Salón 1 - Congreso Nacional" };
+const SALON_2_CUMBRE: VisibleRoom = { match: /\bsal[oó]n 2\b/i, label: "Salón 2 - Cumbre Iberoamericana" };
+const SALON_2_CONGRESO: VisibleRoom = { ...SALON_2_CUMBRE, label: "Salón 2 - Congreso Nacional" };
 /** Lugares que no son salones (acreditaciones…): la sesión es general y no crea opción de filtro. */
 const GENERAL_PLACE = /^planta baja$/i;
 
@@ -31,9 +30,9 @@ const GENERAL_PLACE = /^planta baja$/i;
  */
 const VISIBLE_ROOMS: Record<string, Record<string, VisibleRoom[]>> = {
   "6b117fe2c742b5bf269d8226": {
-    "2027-04-22": CONGRESO_Y_CUMBRE,
-    "2027-04-23": CONGRESO_Y_CUMBRE,
-    "2027-04-24": CONGRESO_Y_CUMBRE,
+    "2027-04-22": [SALON_1, SALON_2_CUMBRE],
+    "2027-04-23": [SALON_1, SALON_2_CONGRESO],
+    "2027-04-24": [SALON_1, SALON_2_CONGRESO],
   },
 };
 

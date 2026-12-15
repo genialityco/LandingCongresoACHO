@@ -32,14 +32,14 @@ const raw: RawAgenda = {
 describe("buildAgenda", () => {
   it("el día 1 del congreso solo muestra Salón 1 y Salón 2, con su nombre público", () => {
     const [day1] = buildAgenda(raw, CONGRESO).days;
-    expect(day1!.rooms).toEqual(["Salón 1 - Congreso Nacional", "Salón 2 - Cumbre"]);
+    expect(day1!.rooms).toEqual(["Salón 1 - Congreso Nacional", "Salón 2 - Cumbre Iberoamericana"]);
     expect(day1!.sessions.map((s) => s.title)).toEqual(["Acreditaciones", "Taller Hematología", "Cumbre"]);
     expect(day1!.sessions[1]!.subSessions.map((s) => s.room)).toEqual(["Salón 1 - Congreso Nacional"]);
   });
 
   it("los días 2 y 3 solo muestran Salón 1 y Salón 2", () => {
     const [, day2, day3] = buildAgenda(raw, CONGRESO).days;
-    const both = ["Salón 1 - Congreso Nacional", "Salón 2 - Cumbre"];
+    const both = ["Salón 1 - Congreso Nacional", "Salón 2 - Congreso Nacional"];
     expect(day2!.rooms).toEqual(both);
     expect(day3!.rooms).toEqual(both);
     expect(day2!.sessions.map((s) => s.title)).toEqual(["Acreditaciones día 2", "Leucemia", "Mieloma", "Linfomas B"]);
@@ -48,7 +48,7 @@ describe("buildAgenda", () => {
 
   it("las sesiones conjuntas pertenecen a los dos salones y las generales a ninguno", () => {
     const sessions = buildAgenda(raw, CONGRESO).days[1]!.sessions;
-    expect(sessions.find((s) => s.title === "Linfomas B")).toMatchObject({ room: "Salón 1 y Salón 2", rooms: ["Salón 1 - Congreso Nacional", "Salón 2 - Cumbre"] });
+    expect(sessions.find((s) => s.title === "Linfomas B")).toMatchObject({ room: "Salón 1 y Salón 2", rooms: ["Salón 1 - Congreso Nacional", "Salón 2 - Congreso Nacional"] });
     expect(sessions.find((s) => s.title === "Acreditaciones día 2")).toMatchObject({ room: "Planta baja", rooms: [] });
   });
 
