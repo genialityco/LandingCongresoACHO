@@ -50,6 +50,68 @@ function Speakers({ s }: { s: AgendaSession }) {
   );
 }
 
+function SessionList({ sessions, room, now }: { sessions: AgendaSession[]; room: string; now: number | null }) {
+  const live = (s: AgendaSession) => now !== null && now >= s.start && now < s.end;
+  const SessionTitle = room ? "h4" : "h3";
+
+  if (!sessions.length) {
+    return <p className="lp-agenda-empty">No hay actividades{room ? " en este salón" : ""} para el día seleccionado.</p>;
+  }
+
+  return (
+    <ol className="lp-agenda-list">
+      {sessions.map((s) => {
+        const subs = room ? s.subSessions.filter((c) => !c.rooms.length || c.rooms.includes(room)) : s.subSessions;
+        return (
+          <li key={s.id} className={`lp-agenda-item${live(s) ? " is-live" : ""}`}>
+            <div className="lp-agenda-when">
+              <Clock size={15} aria-hidden />
+              <Time s={s} />
+            </div>
+            <div className="lp-agenda-body">
+              <div className="lp-agenda-meta">
+                {live(s) ? <span className="lp-agenda-live">En curso</span> : null}
+                {s.type ? <span className="lp-agenda-tag">{s.type}</span> : null}
+                {s.room && s.room !== room ? (
+                  <span className="lp-agenda-room">
+                    <MapPin size={13} aria-hidden /> {s.room}
+                  </span>
+                ) : null}
+              </div>
+              <SessionTitle>{s.title}</SessionTitle>
+              {s.module ? (
+                <p className="lp-agenda-module">
+                  {s.module}
+                  {s.moderator ? <> · Modera: {s.moderator}</> : null}
+                </p>
+              ) : null}
+              <Speakers s={s} />
+              {subs.length ? (
+                <ol className="lp-agenda-subs">
+                  {subs.map((c) => (
+                    <li key={c.id} className={live(c) ? "is-live" : undefined}>
+                      <Time s={c} />
+                      <div>
+                        <p className="lp-agenda-sub-title">{c.title}</p>
+                        {c.room && c.room !== room && c.room !== s.room ? (
+                          <span className="lp-agenda-room">
+                            <MapPin size={12} aria-hidden /> {c.room}
+                          </span>
+                        ) : null}
+                        <Speakers s={c} />
+                      </div>
+                    </li>
+                  ))}
+                </ol>
+              ) : null}
+            </div>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
 export type AgendaClientProps = { eventId: string; showRoomFilter: boolean; note: string; emptyText: string };
 
 /**
@@ -98,9 +160,9 @@ export function AgendaClient({ eventId, showRoomFilter, note, emptyText }: Agend
 
   // Cada día tiene sus salones: si el elegido no existe en este día se muestran todos.
   const { rooms } = day;
-  const room = rooms.includes(selectedRoom) ? selectedRoom : ALL;
-  const sessions = day.sessions.filter((s) => matchesRoom(s, room));
-  const live = (s: AgendaSession) => now !== null && now >= s.start && now < s.end;
+  const canFilterRooms = showRoomFilter && rooms.length > 1;
+  const room = canFilterRooms && rooms.includes(selectedRoom) ? selectedRoom : ALL;
+  const visibleRooms = room ? [room] : rooms;
 
   return (
     <>
@@ -121,7 +183,7 @@ export function AgendaClient({ eventId, showRoomFilter, note, emptyText }: Agend
         ))}
       </div>
 
-      {showRoomFilter && rooms.length > 1 ? (
+      {canFilterRooms ? (
         <div className="lp-agenda-rooms" aria-label="Filtrar por salón">
           {[ALL, ...rooms].map((r) => (
             <button key={r || "all"} type="button" aria-pressed={r === room} className={r === room ? "is-active" : undefined} onClick={() => setRoom(r)}>
@@ -131,60 +193,18 @@ export function AgendaClient({ eventId, showRoomFilter, note, emptyText }: Agend
         </div>
       ) : null}
 
-      <div role="tabpanel" aria-label={day.label}>
-        {sessions.length === 0 ? (
-          <p className="lp-agenda-empty">No hay actividades en este salón para el día seleccionado.</p>
+      <div className="lp-agenda-schedule" role="tabpanel" aria-label={day.label}>
+        {visibleRooms.length ? (
+          visibleRooms.map((name) => (
+            <section key={name} className="lp-agenda-room-section" data-room={/^sal[oó]n\s+([12])\b/i.exec(name)?.[1]}>
+              <h3 className="lp-agenda-room-heading">
+                <MapPin size={19} aria-hidden /> {name}
+              </h3>
+              <SessionList sessions={day.sessions.filter((s) => matchesRoom(s, name))} room={name} now={now} />
+            </section>
+          ))
         ) : (
-          <ol className="lp-agenda-list">
-            {sessions.map((s) => {
-              const subs = room ? s.subSessions.filter((c) => !c.rooms.length || c.rooms.includes(room)) : s.subSessions;
-              return (
-                <li key={s.id} className={`lp-agenda-item${live(s) ? " is-live" : ""}`}>
-                  <div className="lp-agenda-when">
-                    <Clock size={15} aria-hidden />
-                    <Time s={s} />
-                  </div>
-                  <div className="lp-agenda-body">
-                    <div className="lp-agenda-meta">
-                      {live(s) ? <span className="lp-agenda-live">En curso</span> : null}
-                      {s.type ? <span className="lp-agenda-tag">{s.type}</span> : null}
-                      {s.room ? (
-                        <span className="lp-agenda-room">
-                          <MapPin size={13} aria-hidden /> {s.room}
-                        </span>
-                      ) : null}
-                    </div>
-                    <h3>{s.title}</h3>
-                    {s.module ? (
-                      <p className="lp-agenda-module">
-                        {s.module}
-                        {s.moderator ? <> · Modera: {s.moderator}</> : null}
-                      </p>
-                    ) : null}
-                    <Speakers s={s} />
-                    {subs.length ? (
-                      <ol className="lp-agenda-subs">
-                        {subs.map((c) => (
-                          <li key={c.id} className={live(c) ? "is-live" : undefined}>
-                            <Time s={c} />
-                            <div>
-                              <p className="lp-agenda-sub-title">{c.title}</p>
-                              {c.room && c.room !== s.room ? (
-                                <span className="lp-agenda-room">
-                                  <MapPin size={12} aria-hidden /> {c.room}
-                                </span>
-                              ) : null}
-                              <Speakers s={c} />
-                            </div>
-                          </li>
-                        ))}
-                      </ol>
-                    ) : null}
-                  </div>
-                </li>
-              );
-            })}
-          </ol>
+          <SessionList sessions={day.sessions} room={ALL} now={now} />
         )}
       </div>
     </>
