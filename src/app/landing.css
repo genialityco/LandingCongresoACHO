@@ -354,6 +354,8 @@
 .lp-agenda-cells { display: grid; grid-template-columns: repeat(var(--lp-agenda-cols, 1), minmax(0, 1fr)); gap: 12px; }
 .lp-agenda-cell { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .lp-agenda-cell.is-general { grid-column: 1 / -1; }
+/* Las tarjetas llenan todo el alto de su columna en la franja (ej. una sesión de 9 a 12 junto a dos de 1 h 30). */
+.lp-agenda-cell > .lp-agenda-item { flex: 1 1 auto; }
 .lp-agenda-cell.is-empty { border: 1px dashed var(--lp-color-border); border-radius: var(--lp-radius); opacity: .6; min-height: 48px; }
 .lp-agenda-cell-room { display: none; }
 .lp-agenda-item { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 16px 18px; border: 1px solid var(--lp-color-border); border-left: 4px solid var(--lp-color-border); border-radius: var(--lp-radius); background: var(--lp-agenda-card, var(--lp-color-surface)); }
