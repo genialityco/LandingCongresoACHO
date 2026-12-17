@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { Clock, MapPin, User } from "lucide-react";
 import type { Agenda, AgendaSession } from "@/lib/services/agenda";
 
@@ -50,65 +50,140 @@ function Speakers({ s }: { s: AgendaSession }) {
   );
 }
 
-function SessionList({ sessions, room, now }: { sessions: AgendaSession[]; room: string; now: number | null }) {
-  const live = (s: AgendaSession) => now !== null && now >= s.start && now < s.end;
-  const SessionTitle = room ? "h4" : "h3";
+/** "1" / "2" para Salón 1 / Salón 2: el CSS les da su color. */
+const roomKey = (name: string) => /^sal[oó]n\s+([12])\b/i.exec(name)?.[1];
 
-  if (!sessions.length) {
-    return <p className="lp-agenda-empty">No hay actividades{room ? " en este salón" : ""} para el día seleccionado.</p>;
+/** Franja horaria: una sesión general a todo el ancho, o las sesiones simultáneas de cada salón. */
+type Slot = { id: string; start: number; end: number; startLabel: string; endLabel: string; general: AgendaSession | null; byRoom: Map<string, AgendaSession[]> };
+
+/**
+ * Agrupa las sesiones del día en franjas: las de distintos salones que se cruzan en horario
+ * quedan en la misma fila. Las generales (sin salón o en todos los salones) van solas.
+ */
+function buildSlots(sessions: AgendaSession[], rooms: string[]): Slot[] {
+  const slots: Slot[] = [];
+  let current: Slot | null = null;
+  for (const s of sessions) {
+    const cols = rooms.filter((r) => s.rooms.includes(r));
+    if (!cols.length || cols.length === rooms.length) {
+      slots.push({ id: s.id, start: s.start, end: s.end, startLabel: s.startLabel, endLabel: s.endLabel, general: s, byRoom: new Map() });
+      current = null;
+      continue;
+    }
+    if (!current || s.start >= current.end) {
+      current = { id: s.id, start: s.start, end: s.end, startLabel: s.startLabel, endLabel: s.endLabel, general: null, byRoom: new Map() };
+      slots.push(current);
+    } else if (s.end > current.end) {
+      current.end = s.end;
+      current.endLabel = s.endLabel;
+    }
+    for (const r of cols) current.byRoom.set(r, [...(current.byRoom.get(r) ?? []), s]);
   }
+  return slots;
+}
 
+function SessionCard({ s, room, slot, now }: { s: AgendaSession; room: string; slot: Slot; now: number | null }) {
+  const live = (x: AgendaSession) => now !== null && now >= x.start && now < x.end;
+  const subs = room ? s.subSessions.filter((c) => !c.rooms.length || c.rooms.includes(room)) : s.subSessions;
+  // La hora de la franja ya se ve en la fila: solo se repite si esta sesión tiene otra.
+  const ownTime = s.start !== slot.start || s.end !== slot.end;
   return (
-    <ol className="lp-agenda-list">
-      {sessions.map((s) => {
-        const subs = room ? s.subSessions.filter((c) => !c.rooms.length || c.rooms.includes(room)) : s.subSessions;
-        return (
-          <li key={s.id} className={`lp-agenda-item${live(s) ? " is-live" : ""}`}>
-            <div className="lp-agenda-when">
-              <Clock size={15} aria-hidden />
-              <Time s={s} />
-            </div>
-            <div className="lp-agenda-body">
-              <div className="lp-agenda-meta">
-                {live(s) ? <span className="lp-agenda-live">En curso</span> : null}
-                {s.type ? <span className="lp-agenda-tag">{s.type}</span> : null}
-                {s.room && s.room !== room ? (
+    <article className={`lp-agenda-item${live(s) ? " is-live" : ""}`}>
+      <div className="lp-agenda-meta">
+        {live(s) ? <span className="lp-agenda-live">En curso</span> : null}
+        {ownTime ? (
+          <span className="lp-agenda-own-time">
+            <Clock size={12} aria-hidden /> <Time s={s} />
+          </span>
+        ) : null}
+        {s.type ? <span className="lp-agenda-tag">{s.type}</span> : null}
+        {s.room && s.room !== room ? (
+          <span className="lp-agenda-room">
+            <MapPin size={13} aria-hidden /> {s.room}
+          </span>
+        ) : null}
+      </div>
+      <h4>{s.title}</h4>
+      {s.module ? (
+        <p className="lp-agenda-module">
+          {s.module}
+          {s.moderator ? <> · Modera: {s.moderator}</> : null}
+        </p>
+      ) : null}
+      <Speakers s={s} />
+      {subs.length ? (
+        <ol className="lp-agenda-subs">
+          {subs.map((c) => (
+            <li key={c.id} className={live(c) ? "is-live" : undefined}>
+              <Time s={c} />
+              <div>
+                <p className="lp-agenda-sub-title">{c.title}</p>
+                {c.room && c.room !== room && c.room !== s.room ? (
                   <span className="lp-agenda-room">
-                    <MapPin size={13} aria-hidden /> {s.room}
+                    <MapPin size={12} aria-hidden /> {c.room}
                   </span>
                 ) : null}
+                <Speakers s={c} />
               </div>
-              <SessionTitle>{s.title}</SessionTitle>
-              {s.module ? (
-                <p className="lp-agenda-module">
-                  {s.module}
-                  {s.moderator ? <> · Modera: {s.moderator}</> : null}
-                </p>
-              ) : null}
-              <Speakers s={s} />
-              {subs.length ? (
-                <ol className="lp-agenda-subs">
-                  {subs.map((c) => (
-                    <li key={c.id} className={live(c) ? "is-live" : undefined}>
-                      <Time s={c} />
-                      <div>
-                        <p className="lp-agenda-sub-title">{c.title}</p>
-                        {c.room && c.room !== room && c.room !== s.room ? (
-                          <span className="lp-agenda-room">
-                            <MapPin size={12} aria-hidden /> {c.room}
-                          </span>
-                        ) : null}
-                        <Speakers s={c} />
-                      </div>
-                    </li>
-                  ))}
-                </ol>
-              ) : null}
+            </li>
+          ))}
+        </ol>
+      ) : null}
+    </article>
+  );
+}
+
+function Schedule({ sessions, rooms, filterRoom, now }: { sessions: AgendaSession[]; rooms: string[]; filterRoom: string; now: number | null }) {
+  if (!sessions.length) {
+    return <p className="lp-agenda-empty">No hay actividades{filterRoom ? " en este salón" : ""} para el día seleccionado.</p>;
+  }
+  const slots = buildSlots(sessions, rooms);
+  const cols = { "--lp-agenda-cols": Math.max(rooms.length, 1) } as CSSProperties;
+
+  return (
+    <div className="lp-agenda-schedule" style={cols}>
+      {rooms.length > 1 ? (
+        <div className="lp-agenda-columns" aria-hidden>
+          {rooms.map((r) => (
+            <span key={r} className="lp-agenda-room-heading" data-room={roomKey(r)}>
+              <MapPin size={17} /> {r}
+            </span>
+          ))}
+        </div>
+      ) : null}
+      <ol className="lp-agenda-list">
+        {slots.map((slot) => (
+          <li key={slot.id} className="lp-agenda-slot">
+            <div className="lp-agenda-when">
+              <Clock size={15} aria-hidden />
+              <span className="lp-agenda-time">
+                {slot.startLabel}
+                {slot.endLabel && slot.endLabel !== slot.startLabel ? <> – {slot.endLabel}</> : null}
+              </span>
+            </div>
+            <div className="lp-agenda-cells">
+              {slot.general ? (
+                <div className="lp-agenda-cell is-general">
+                  <SessionCard s={slot.general} room={filterRoom} slot={slot} now={now} />
+                </div>
+              ) : (
+                rooms.map((r) => {
+                  const list = slot.byRoom.get(r) ?? [];
+                  return (
+                    <div key={r} className={`lp-agenda-cell${list.length ? "" : " is-empty"}`} data-room={roomKey(r)}>
+                      {list.length ? <span className="lp-agenda-cell-room">{r}</span> : null}
+                      {list.map((s) => (
+                        <SessionCard key={s.id} s={s} room={r} slot={slot} now={now} />
+                      ))}
+                    </div>
+                  );
+                })
+              )}
             </div>
           </li>
-        );
-      })}
-    </ol>
+        ))}
+      </ol>
+    </div>
   );
 }
 
@@ -193,19 +268,8 @@ export function AgendaClient({ eventId, showRoomFilter, note, emptyText }: Agend
         </div>
       ) : null}
 
-      <div className="lp-agenda-schedule" role="tabpanel" aria-label={day.label}>
-        {visibleRooms.length ? (
-          visibleRooms.map((name) => (
-            <section key={name} className="lp-agenda-room-section" data-room={/^sal[oó]n\s+([12])\b/i.exec(name)?.[1]}>
-              <h3 className="lp-agenda-room-heading">
-                <MapPin size={19} aria-hidden /> {name}
-              </h3>
-              <SessionList sessions={day.sessions.filter((s) => matchesRoom(s, name))} room={name} now={now} />
-            </section>
-          ))
-        ) : (
-          <SessionList sessions={day.sessions} room={ALL} now={now} />
-        )}
+      <div role="tabpanel" aria-label={day.label}>
+        <Schedule sessions={day.sessions.filter((s) => matchesRoom(s, room))} rooms={visibleRooms} filterRoom={room} now={now} />
       </div>
     </>
   );
